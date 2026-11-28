@@ -163,6 +163,18 @@ def _parse_body_transform(body_elem, compiler_settings):
     return pos, orientation_rpy
 
 
+def _normalized_joint_axis(joint_info):
+    """Return the joint axis as a unit vector, like the MuJoCo compiler does.
+
+    MJCF only gives the direction of the axis: its length is meaningless. A zero axis is a compile error in MuJoCo.
+    """
+    axis = np.array(joint_info["axis"], dtype=float)
+    norm = np.linalg.norm(axis)
+    if norm <= 1e-14:
+        raise ValueError("Joint {} has a zero axis".format(joint_info["name"]))
+    return (axis / norm).tolist()
+
+
 def _parse_joint(joint_elem, compiler_settings, default_settings):
     """
     Parse a joint element.
@@ -293,12 +305,12 @@ def _traverse_body_tree(defaults, body_elem, compiler_settings, chain_path, base
             # Map MJCF joint types to IKPy joint types
             if joint_info["type"] in ["hinge", "revolute"]:
                 ikpy_type = "revolute"
-                rotation_axis = joint_info["axis"]
+                rotation_axis = _normalized_joint_axis(joint_info)
                 translation_axis = None
             elif joint_info["type"] in ["slide", "prismatic"]:
                 ikpy_type = "prismatic"
                 rotation_axis = None
-                translation_axis = joint_info["axis"]
+                translation_axis = _normalized_joint_axis(joint_info)
             elif joint_info["type"] == "ball":
                 warnings.warn(f"Ball joint '{joint_info['name']}' not fully supported, treating as fixed")
                 ikpy_type = "fixed"
