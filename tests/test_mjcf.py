@@ -329,6 +329,59 @@ class TestMJCFChain:
         ]
         np.testing.assert_allclose(frame[:3, 3], expected_position, atol=1e-12)
 
+    @pytest.mark.parametrize("axis", ["0 0 2", "0 3 0", "1 1 0", "0 0 0.25"])
+    def test_non_unit_joint_axis_is_normalized(self, tmp_path, axis):
+        """MuJoCo normalizes the joint axis: its length must not change the kinematics."""
+        axis_vector = np.array([float(x) for x in axis.split()])
+        unit_axis = axis_vector / np.linalg.norm(axis_vector)
+        mjcf_file = tmp_path / "non_unit_axis.xml"
+        mjcf_file.write_text("""
+<mujoco model="non_unit_axis">
+  <worldbody>
+    <body name="base">
+      <body name="link1" pos="0 0 0.1">
+        <joint name="hinge" type="hinge" axis="{axis}"/>
+        <body name="link2" pos="0.5 0 0">
+          <joint name="slider" type="slide" axis="{axis}" range="-1 1"/>
+          <body name="tip" pos="0.5 0 0"/>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+</mujoco>
+""".format(axis=axis))
+        my_chain = chain.Chain.from_mjcf_file(mjcf_file, base="base", tip="tip", symbolic=False)
+
+        angle, distance = 0.7, 0.3
+        joints = [0, 0, angle, distance, 0]
+        frame = my_chain.forward_kinematics(joints)
+
+        # Rodrigues rotation about the unit axis
+        k = np.array([[0, -unit_axis[2], unit_axis[1]],
+                      [unit_axis[2], 0, -unit_axis[0]],
+                      [-unit_axis[1], unit_axis[0], 0]])
+        rotation = np.eye(3) + np.sin(angle) * k + (1 - np.cos(angle)) * (k @ k)
+        expected_position = np.array([0, 0, 0.1]) + rotation @ (np.array([0.5, 0, 0]) + distance * unit_axis + np.array([0.5, 0, 0]))
+        np.testing.assert_allclose(frame[:3, :3], rotation, atol=1e-12)
+        np.testing.assert_allclose(frame[:3, 3], expected_position, atol=1e-12)
+
+    def test_zero_joint_axis_is_rejected(self, tmp_path):
+        mjcf_file = tmp_path / "zero_axis.xml"
+        mjcf_file.write_text("""
+<mujoco model="zero_axis">
+  <worldbody>
+    <body name="base">
+      <body name="link1" pos="0 0 0.1">
+        <joint name="hinge" type="hinge" axis="0 0 0"/>
+        <body name="tip" pos="0.5 0 0"/>
+      </body>
+    </body>
+  </worldbody>
+</mujoco>
+""")
+        with pytest.raises(ValueError, match="zero axis"):
+            chain.Chain.from_mjcf_file(mjcf_file, base="base", tip="tip", symbolic=False)
+
     def test_chain_from_mjcf_ur5e(self, ur5e_mjcf):
         """Test creating a chain from UR5e MJCF."""
         my_chain = chain.Chain.from_mjcf_file(
