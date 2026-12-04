@@ -568,3 +568,149 @@ class TestMJCFIntegration:
             plt.show()
 
         plt.close()
+
+
+# ==================== Ball Joint Tests ====================
+
+BALL_JOINT_MJCF = """
+<mujoco model="ball_joint">
+  <compiler angle="{angle}"/>
+  <worldbody>
+    <body name="base">
+      <body name="upper" pos="0.1 0 0.3" euler="0 {pitch} 0">
+        <joint name="shoulder" type="ball" {range}/>
+        <body name="tip" pos="0 0 0.4"/>
+      </body>
+    </body>
+  </worldbody>
+</mujoco>
+"""
+
+
+def _write_ball_joint_mjcf(tmp_path, angle="degree", pitch="20", range='range="0 60"'):
+    mjcf_file = tmp_path / "ball_joint.xml"
+    mjcf_file.write_text(BALL_JOINT_MJCF.format(angle=angle, pitch=pitch, range=range))
+    return mjcf_file
+
+
+class TestMJCFBallJoint:
+    """Ball joints are expanded into three revolute links around X, Y and Z."""
+
+    def test_ball_joint_links(self, tmp_path, recwarn):
+        mjcf_file = _write_ball_joint_mjcf(tmp_path)
+        my_chain = chain.Chain.from_mjcf_file(mjcf_file, base="base", tip="tip", symbolic=False)
+
+        assert [link.name for link in my_chain.links] == [
+            "Base link", "base", "shoulder_x", "shoulder_y", "shoulder_z", "tip"]
+        ball_links = my_chain.links[2:5]
+        assert [link.joint_type for link in ball_links] == ["revolute"] * 3
+        for link, axis in zip(ball_links, np.eye(3)):
+            np.testing.assert_array_equal(link.rotation, axis)
+            np.testing.assert_allclose(link.bounds, (-np.radians(60), np.radians(60)))
+        # The joint frame is the body frame: the body transform is on the first link only
+        np.testing.assert_allclose(ball_links[0].origin_translation, [0.1, 0, 0.3])
+        np.testing.assert_allclose(ball_links[0].origin_orientation, [0, np.radians(20), 0], atol=1e-12)
+        for link in ball_links[1:]:
+            np.testing.assert_array_equal(link.origin_translation, [0, 0, 0])
+            np.testing.assert_array_equal(link.origin_orientation, [0, 0, 0])
+        np.testing.assert_array_equal(my_chain.active_links_mask, [False, False, True, True, True, False])
+        assert not [w for w in recwarn if "Ball joint" in str(w.message)]
+
+    @pytest.mark.parametrize("angle, pitch, joint_range, expected_bounds", [
+        ("radian", "0.2", 'range="0 0.5"', (-0.5, 0.5)),
+        ("degree", "20", "", (-np.inf, np.inf)),
+        ("degree", "20", 'range="0 60" limited="false"', (-np.inf, np.inf)),
+    ])
+    def test_ball_joint_bounds(self, tmp_path, angle, pitch, joint_range, expected_bounds):
+        mjcf_file = _write_ball_joint_mjcf(tmp_path, angle=angle, pitch=pitch, range=joint_range)
+        links = MJCF.get_mjcf_parameters(mjcf_file, base="base", tip="tip", symbolic=False)
+        assert [link.name for link in links[1:4]] == ["shoulder_x", "shoulder_y", "shoulder_z"]
+        for link in links[1:4]:
+            assert link.bounds == expected_bounds
+
+    @pytest.mark.parametrize("symbolic", [False, True])
+    def test_ball_joint_forward_kinematics(self, tmp_path, symbolic):
+        """The ball joint rotates the child body by the rotation of its quaternion, around the joint frame."""
+        mjcf_file = _write_ball_joint_mjcf(tmp_path)
+        my_chain = chain.Chain.from_mjcf_file(mjcf_file, base="base", tip="tip", symbolic=symbolic)
+
+        angles = [0.3, -0.5, 0.9]
+        frame = my_chain.forward_kinematics([0, 0] + angles + [0])
+
+        body_rotation = mjcf_utils.quat_to_rotation_matrix([np.cos(np.radians(10)), 0, np.sin(np.radians(10)), 0])
+        joint_rotation = mjcf_utils.quat_to_rotation_matrix(mjcf_utils.ball_joint_angles_to_quat(angles))
+        expected_rotation = body_rotation @ joint_rotation
+        np.testing.assert_allclose(frame[:3, :3], expected_rotation, atol=1e-12)
+        np.testing.assert_allclose(frame[:3, 3], [0.1, 0, 0.3] + expected_rotation @ [0, 0, 0.4], atol=1e-12)
+
+    def test_ball_joint_inverse_kinematics(self, tmp_path):
+        """The tip of a ball joint can reach any point of its sphere, which the old fixed treatment could not."""
+        mjcf_file = _write_ball_joint_mjcf(tmp_path, range="")
+        my_chain = chain.Chain.from_mjcf_file(mjcf_file, base="base", tip="tip", symbolic=False)
+
+        target_position = [0.1 + 0.4 * np.sin(0.4) * np.cos(0.7), 0.4 * np.sin(0.4) * np.sin(0.7), 0.3 + 0.4 * np.cos(0.4)]
+        ik_result = my_chain.inverse_kinematics(target_position=target_position)
+        np.testing.assert_allclose(my_chain.forward_kinematics(ik_result)[:3, 3], target_position, atol=1e-4)
+
+        target_orientation = mjcf_utils.quat_to_rotation_matrix(mjcf_utils.ball_joint_angles_to_quat([0.2, 0.3, -0.4]))
+        ik_result = my_chain.inverse_kinematics(target_orientation=target_orientation, orientation_mode="all")
+        np.testing.assert_allclose(my_chain.forward_kinematics(ik_result)[:3, :3], target_orientation, atol=1e-4)
+
+    def test_free_joint_still_unsupported(self, tmp_path):
+        mjcf_file = tmp_path / "free_joint.xml"
+        mjcf_file.write_text("""
+<mujoco model="free_joint">
+  <worldbody>
+    <body name="base">
+      <joint name="floating" type="free"/>
+      <body name="tip" pos="0 0 0.4"/>
+    </body>
+  </worldbody>
+</mujoco>
+""")
+        with pytest.warns(UserWarning, match="Free joint 'floating' not supported"):
+            links = MJCF.get_mjcf_parameters(mjcf_file, base="base", tip="tip", symbolic=False)
+        assert links[0].joint_type == "fixed"
+
+    @pytest.mark.parametrize("angles", [
+        [0, 0, 0],
+        [0.3, -0.5, 0.9],
+        [-3.0, 1.2, 2.5],
+        [0.4, np.pi / 2, 0.0],
+        [0.4, -np.pi / 2, 0.0],
+    ])
+    def test_ball_joint_angles_quat_roundtrip(self, angles):
+        quat = mjcf_utils.ball_joint_angles_to_quat(angles)
+        assert np.isclose(np.linalg.norm(quat), 1)
+        assert quat[0] >= 0
+        np.testing.assert_allclose(
+            mjcf_utils.quat_to_rotation_matrix(quat),
+            mjcf_utils._euler_rotation_matrix(angles, "xyz"),
+            atol=1e-12,
+        )
+        np.testing.assert_allclose(mjcf_utils.quat_to_ball_joint_angles(quat), angles, atol=1e-7)
+
+    def test_ball_joint_angles_of_axis_rotations(self):
+        """A rotation around a single axis of the joint frame moves a single link."""
+        for axis_index in range(3):
+            quat = np.zeros(4)
+            quat[0] = np.cos(0.35)
+            quat[1 + axis_index] = np.sin(0.35)
+            expected = np.zeros(3)
+            expected[axis_index] = 0.7
+            np.testing.assert_allclose(mjcf_utils.quat_to_ball_joint_angles(quat), expected, atol=1e-12)
+            np.testing.assert_allclose(mjcf_utils.ball_joint_angles_to_quat(expected), quat, atol=1e-12)
+
+    @pytest.mark.parametrize("quat", [
+        [1, 0, 0, 0],
+        [0, 1, 0, 0],
+        [0, 0, 1, 0],
+        [0, 0, 0, 1],
+        [0.1, 0.7, -0.7, 0.1],
+        [-0.5, 0.5, 0.5, -0.5],
+    ])
+    def test_rotation_matrix_to_quat(self, quat):
+        quat = np.array(quat, dtype=float) / np.linalg.norm(quat)
+        result = mjcf_utils.rotation_matrix_to_quat(mjcf_utils.quat_to_rotation_matrix(quat))
+        # q and -q are the same rotation: the result has w >= 0
+        np.testing.assert_allclose(result, quat if quat[0] >= 0 else -quat, atol=1e-12)
