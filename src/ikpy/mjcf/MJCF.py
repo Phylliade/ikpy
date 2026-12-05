@@ -17,6 +17,7 @@ import warnings
 from ikpy import link as lib_link
 from ikpy import logs
 from ikpy import selection
+from ikpy.utils import geometry
 from . import utils as mjcf_utils
 
 
@@ -268,7 +269,8 @@ def _ball_joint_links(joint_info, origin_translation, origin_orientation):
     } for index, (suffix, axis) in enumerate(BALL_JOINT_AXES)]
 
 
-def _traverse_body_tree(defaults, body_elem, compiler_settings, chain_path, base_elements, current_depth=0, follow_first_child=True):
+def _traverse_body_tree(defaults, body_elem, compiler_settings, chain_path, base_elements, current_depth=0, follow_first_child=True,
+                        parent_offset=(0, 0, 0)):
     """
     Recursively traverse the body tree and extract kinematic chain.
 
@@ -290,6 +292,10 @@ def _traverse_body_tree(defaults, body_elem, compiler_settings, chain_path, base
     follow_first_child: bool
         Once the list of names is exhausted, whether to go on with the first child of each body down to a leaf
         (the deprecated behaviour) or to stop
+    parent_offset: tuple
+        Translation from the frame of the last link of the parent body back to the parent body frame: minus the
+        anchor (``pos``) of the parent's last joint. MuJoCo rotates a body around the anchor of its joints without
+        moving the body frame, so the offset is added to this body's position.
 
     Returns
     -------
@@ -310,6 +316,9 @@ def _traverse_body_tree(defaults, body_elem, compiler_settings, chain_path, base
 
     # Parse body transform
     body_pos, body_orientation = _parse_body_transform(body_elem, compiler_settings)
+    body_pos = [body_pos[j] + parent_offset[j] for j in range(3)]
+    # Translation from the frame of this body's last link back to the body frame, for the children
+    child_offset = [0.0, 0.0, 0.0]
 
     # Find joints in this body
     joints = body_elem.findall("joint")
@@ -335,14 +344,19 @@ def _traverse_body_tree(defaults, body_elem, compiler_settings, chain_path, base
 
             joint_info = _parse_joint(joint_elem, compiler_settings, default_settings)
 
-            # For the first joint, include the body transform
-            # For subsequent joints, they share the same body frame
+            # MuJoCo moves the body by T(pos) @ J @ T(-pos) for each joint, in order, where pos is the joint anchor
+            # in the body frame. Each link sits at the anchor of its joint: the first one includes the body
+            # transform, the next ones go from the previous anchor to theirs, and the children go back from the
+            # last anchor to the body frame (child_offset).
+            anchor = np.array(joint_info["pos"], dtype=float)
             if i == 0:
-                origin_translation = [body_pos[j] + joint_info["pos"][j] for j in range(3)]
+                body_rotation = geometry.rpy_matrix(*body_orientation)
+                origin_translation = (np.array(body_pos, dtype=float) + body_rotation @ anchor).tolist()
                 origin_orientation = body_orientation
             else:
-                origin_translation = joint_info["pos"]
+                origin_translation = (anchor + np.array(child_offset)).tolist()
                 origin_orientation = [0, 0, 0]
+            child_offset = (-anchor).tolist()
 
             # Map MJCF joint types to IKPy joint types
             if joint_info["type"] in ["hinge", "revolute"]:
@@ -378,21 +392,26 @@ def _traverse_body_tree(defaults, body_elem, compiler_settings, chain_path, base
 
     # Find child bodies and traverse
     child_bodies = body_elem.findall("body")
-
-    if len(child_bodies) == 0:
-        return True
-
-    # Determine which child to follow
+    next_body = None
     if base_elements is not None and len(base_elements) > 0:
-        # Follow the specified path
-        for child in child_bodies:
-            if child.get("name") == base_elements[0]:
-                _traverse_body_tree(defaults, child, compiler_settings, chain_path, base_elements, current_depth + 1, follow_first_child)
-                return True
-        # If specified body not found, stop
-        return True
-    elif follow_first_child:
-        _traverse_body_tree(defaults, child_bodies[0], compiler_settings, chain_path, None, current_depth + 1)
+        # Follow the specified path (if the specified body is not found, stop)
+        next_body = next((child for child in child_bodies if child.get("name") == base_elements[0]), None)
+    elif follow_first_child and len(child_bodies) > 0:
+        next_body = child_bodies[0]
+        base_elements = None
+
+    if next_body is not None:
+        _traverse_body_tree(defaults, next_body, compiler_settings, chain_path, base_elements, current_depth + 1, follow_first_child,
+                            parent_offset=child_offset)
+    elif any(child_offset):
+        # The chain ends in this body: go back from the anchor of its last joint to the body frame
+        chain_path.append({
+            "name": "{}_frame".format(body_name),
+            "type": "fixed",
+            "origin_translation": child_offset,
+            "origin_orientation": [0, 0, 0],
+            "bounds": (-np.inf, np.inf)
+        })
 
     return True
 

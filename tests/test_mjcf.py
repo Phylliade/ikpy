@@ -714,3 +714,111 @@ class TestMJCFBallJoint:
         result = mjcf_utils.rotation_matrix_to_quat(mjcf_utils.quat_to_rotation_matrix(quat))
         # q and -q are the same rotation: the result has w >= 0
         np.testing.assert_allclose(result, quat if quat[0] >= 0 else -quat, atol=1e-12)
+
+
+# ==================== Joint Anchor Tests ====================
+
+ANCHOR_MJCF = """
+<mujoco model="joint_anchor">
+  <compiler angle="radian"/>
+  <worldbody>
+    <body name="base">
+      <body name="arm" pos="0.1 -0.05 0.3" euler="0.5 -0.3 1.2">
+        {arm_joints}
+        <body name="tip" pos="0.02 0.2 0.1" euler="0.1 0.2 0.3">
+          {tip_joints}
+        </body>
+      </body>
+    </body>
+  </worldbody>
+</mujoco>
+"""
+
+
+def _homogeneous(rotation=np.eye(3), translation=(0, 0, 0)):
+    frame = np.eye(4)
+    frame[:3, :3] = rotation
+    frame[:3, 3] = translation
+    return frame
+
+
+def _mujoco_body_frame(pos, euler, joints):
+    """The frame of a body relative to its parent, computed like MuJoCo's mj_kinematics.
+
+    joints: list of (anchor, motion) where motion is the 4x4 transform of the joint around/along its axis.
+    MuJoCo applies T(anchor) @ motion @ T(-anchor) for each joint, in order, in the body frame.
+    """
+    frame = _homogeneous(mjcf_utils._euler_rotation_matrix(euler, "xyz"), pos)
+    for anchor, motion in joints:
+        frame = frame @ _homogeneous(translation=anchor) @ motion @ _homogeneous(translation=-np.array(anchor))
+    return frame
+
+
+def _hinge(axis, angle):
+    return _homogeneous(mjcf_utils.axisangle_to_rotation_matrix(np.array(axis) / np.linalg.norm(axis), angle))
+
+
+def _slide(axis, value):
+    return _homogeneous(translation=value * np.array(axis) / np.linalg.norm(axis))
+
+
+class TestMJCFJointAnchor:
+    """A joint rotates its body around its anchor (pos) without moving the body frame, like in MuJoCo."""
+
+    def _chain(self, tmp_path, arm_joints, tip_joints=""):
+        mjcf_file = tmp_path / "anchor.xml"
+        mjcf_file.write_text(ANCHOR_MJCF.format(arm_joints=arm_joints, tip_joints=tip_joints))
+        return chain.Chain.from_mjcf_file(mjcf_file, base="base", tip="tip", symbolic=False)
+
+    @pytest.mark.parametrize("angle", [0, 0.8, -2.1])
+    def test_hinge_rotates_around_its_anchor(self, tmp_path, angle):
+        my_chain = self._chain(tmp_path, '<joint name="j" axis="0 0 1" pos="0.1 0.05 -0.02"/>')
+        expected = (_mujoco_body_frame([0.1, -0.05, 0.3], [0.5, -0.3, 1.2], [([0.1, 0.05, -0.02], _hinge([0, 0, 1], angle))])
+                    @ _mujoco_body_frame([0.02, 0.2, 0.1], [0.1, 0.2, 0.3], []))
+        frame = my_chain.forward_kinematics([0, 0, angle, 0])
+        np.testing.assert_allclose(frame, expected, atol=1e-12)
+
+    def test_anchor_does_not_move_the_body(self, tmp_path):
+        """At zero, the anchor of a joint changes nothing"""
+        without_anchor = self._chain(tmp_path, '<joint name="j" axis="0 1 0"/>')
+        for joint in ['<joint name="j" axis="0 1 0" pos="0.1 0.2 0.3"/>',
+                      '<joint name="j" type="slide" axis="0 1 0" pos="0.1 0.2 0.3" range="-1 1"/>']:
+            with_anchor = self._chain(tmp_path, joint)
+            np.testing.assert_allclose(with_anchor.forward_kinematics([0] * 4), without_anchor.forward_kinematics([0] * 4), atol=1e-12)
+
+    def test_slide_anchor_has_no_effect(self, tmp_path):
+        my_chain = self._chain(tmp_path, '<joint name="j" type="slide" axis="1 1 0" pos="0.1 0.2 0.3" range="-1 1"/>')
+        expected = (_mujoco_body_frame([0.1, -0.05, 0.3], [0.5, -0.3, 1.2], [([0, 0, 0], _slide([1, 1, 0], 0.15))])
+                    @ _mujoco_body_frame([0.02, 0.2, 0.1], [0.1, 0.2, 0.3], []))
+        np.testing.assert_allclose(my_chain.forward_kinematics([0, 0, 0.15, 0]), expected, atol=1e-12)
+
+    def test_several_joints_with_anchors_in_a_body(self, tmp_path):
+        my_chain = self._chain(tmp_path, '<joint name="j1" axis="1 0 0" pos="0.1 0 0"/>'
+                                         '<joint name="j2" axis="0 1 0" pos="0 0.05 0.2"/>'
+                                         '<joint name="j3" type="slide" axis="0 0 1" pos="0.3 0 0" range="-1 1"/>')
+        expected = (_mujoco_body_frame([0.1, -0.05, 0.3], [0.5, -0.3, 1.2], [
+            ([0.1, 0, 0], _hinge([1, 0, 0], 0.4)),
+            ([0, 0.05, 0.2], _hinge([0, 1, 0], -0.7)),
+            ([0.3, 0, 0], _slide([0, 0, 1], 0.05)),
+        ]) @ _mujoco_body_frame([0.02, 0.2, 0.1], [0.1, 0.2, 0.3], []))
+        np.testing.assert_allclose(my_chain.forward_kinematics([0, 0, 0.4, -0.7, 0.05, 0]), expected, atol=1e-12)
+
+    def test_ball_joint_rotates_around_its_anchor(self, tmp_path):
+        my_chain = self._chain(tmp_path, '<joint name="j" type="ball" pos="0 0.1 -0.05"/>')
+        angles = [0.3, -0.5, 0.9]
+        ball = _homogeneous(mjcf_utils._euler_rotation_matrix(angles, "xyz"))
+        expected = (_mujoco_body_frame([0.1, -0.05, 0.3], [0.5, -0.3, 1.2], [([0, 0.1, -0.05], ball)])
+                    @ _mujoco_body_frame([0.02, 0.2, 0.1], [0.1, 0.2, 0.3], []))
+        np.testing.assert_allclose(my_chain.forward_kinematics([0, 0] + angles + [0]), expected, atol=1e-12)
+
+    def test_anchor_in_the_last_body(self, tmp_path):
+        """When the chain ends in a body whose joint has an anchor, a fixed link goes back to the body frame"""
+        my_chain = self._chain(tmp_path, '<joint name="j1" axis="0 0 1"/>', '<joint name="j2" axis="1 0 0" pos="0 0.1 0"/>')
+        assert [link.name for link in my_chain.links] == ["Base link", "base", "j1", "j2", "tip_frame"]
+        expected = (_mujoco_body_frame([0.1, -0.05, 0.3], [0.5, -0.3, 1.2], [([0, 0, 0], _hinge([0, 0, 1], 0.6))])
+                    @ _mujoco_body_frame([0.02, 0.2, 0.1], [0.1, 0.2, 0.3], [([0, 0.1, 0], _hinge([1, 0, 0], -1.1))]))
+        np.testing.assert_allclose(my_chain.forward_kinematics([0, 0, 0.6, -1.1, 0]), expected, atol=1e-12)
+
+    def test_no_extra_link_without_anchor(self, tmp_path):
+        my_chain = self._chain(tmp_path, '<joint name="j1" axis="0 0 1"/>', '<joint name="j2" axis="1 0 0"/>')
+        assert [link.name for link in my_chain.links] == ["Base link", "base", "j1", "j2"]
