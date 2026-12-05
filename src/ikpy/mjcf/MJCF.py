@@ -215,7 +215,7 @@ def _parse_joint(joint_elem, compiler_settings, default_settings):
     # Parse range (limits)
     if "range" in attributes:
         range_vals = [float(x) for x in attributes["range"].split()]
-        if compiler_settings["angle"] == "degree" and joint_info["type"] == "hinge":
+        if compiler_settings["angle"] == "degree" and joint_info["type"] in ["hinge", "ball"]:
             range_vals = [np.radians(r) for r in range_vals]
         joint_info["range"] = range_vals
 
@@ -224,6 +224,48 @@ def _parse_joint(joint_elem, compiler_settings, default_settings):
         joint_info["range"] = [-np.inf, np.inf]
 
     return joint_info
+
+
+BALL_JOINT_AXES = (("x", [1.0, 0.0, 0.0]), ("y", [0.0, 1.0, 0.0]), ("z", [0.0, 0.0, 1.0]))
+
+
+def _ball_joint_links(joint_info, origin_translation, origin_orientation):
+    """
+    Expand a ball joint into three revolute links, around the X, Y and Z axes of the joint frame, in that order.
+
+    The rotation of the ball joint is ``Rx(angle_x) @ Ry(angle_y) @ Rz(angle_z)``: the links are named
+    ``<joint>_x``, ``<joint>_y`` and ``<joint>_z``, and :func:`ikpy.mjcf.utils.ball_joint_angles_to_quat` and
+    :func:`ikpy.mjcf.utils.quat_to_ball_joint_angles` convert their angles from and to MuJoCo's quaternion.
+    Like any Euler decomposition, this one is singular when ``angle_y`` is +-90 degrees.
+
+    MuJoCo limits the total rotation angle of a ball joint to the second value of its range. Each of the three
+    angles is bounded by this value: the limit is exact for a rotation around a single axis, and allows somewhat
+    larger total rotations around other axes.
+
+    Parameters
+    ----------
+    joint_info: dict
+        The ball joint, parsed by ``_parse_joint``
+    origin_translation: list
+        Position of the joint in the frame of the previous link
+    origin_orientation: list
+        Orientation (RPY) of the joint frame in the frame of the previous link
+
+    Returns
+    -------
+    list[dict]
+        The three links, in the format of the chain path
+    """
+    max_angle = joint_info["range"][1]
+    return [{
+        "name": "{}_{}".format(joint_info["name"], suffix),
+        "type": "revolute",
+        "origin_translation": origin_translation if index == 0 else [0, 0, 0],
+        "origin_orientation": origin_orientation if index == 0 else [0, 0, 0],
+        "rotation": axis,
+        "translation": None,
+        "bounds": (-max_angle, max_angle)
+    } for index, (suffix, axis) in enumerate(BALL_JOINT_AXES)]
 
 
 def _traverse_body_tree(defaults, body_elem, compiler_settings, chain_path, base_elements, current_depth=0, follow_first_child=True):
@@ -312,10 +354,8 @@ def _traverse_body_tree(defaults, body_elem, compiler_settings, chain_path, base
                 rotation_axis = None
                 translation_axis = _normalized_joint_axis(joint_info)
             elif joint_info["type"] == "ball":
-                warnings.warn(f"Ball joint '{joint_info['name']}' not fully supported, treating as fixed")
-                ikpy_type = "fixed"
-                rotation_axis = None
-                translation_axis = None
+                chain_path.extend(_ball_joint_links(joint_info, origin_translation, origin_orientation))
+                continue
             elif joint_info["type"] == "free":
                 warnings.warn(f"Free joint '{joint_info['name']}' not supported, treating as fixed")
                 ikpy_type = "fixed"

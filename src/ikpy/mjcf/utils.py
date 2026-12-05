@@ -311,3 +311,91 @@ def zaxis_to_rpy(zaxis):
     """
     R = zaxis_to_rotation_matrix(zaxis)
     return rotation_matrix_to_rpy(R)
+
+
+def rotation_matrix_to_quat(R):
+    """
+    Convert a 3x3 rotation matrix to a quaternion.
+
+    Parameters
+    ----------
+    R: numpy.array
+        3x3 rotation matrix
+
+    Returns
+    -------
+    numpy.array
+        Unit quaternion in (w, x, y, z) format (MuJoCo convention), with ``w >= 0``
+    """
+    R = np.asarray(R, dtype=float)
+    trace = R[0, 0] + R[1, 1] + R[2, 2]
+    # Compute the largest component first, to divide by a number far from zero
+    if trace > 0:
+        s = 2 * np.sqrt(1 + trace)
+        quat = [s / 4, (R[2, 1] - R[1, 2]) / s, (R[0, 2] - R[2, 0]) / s, (R[1, 0] - R[0, 1]) / s]
+    elif R[0, 0] > R[1, 1] and R[0, 0] > R[2, 2]:
+        s = 2 * np.sqrt(1 + R[0, 0] - R[1, 1] - R[2, 2])
+        quat = [(R[2, 1] - R[1, 2]) / s, s / 4, (R[0, 1] + R[1, 0]) / s, (R[0, 2] + R[2, 0]) / s]
+    elif R[1, 1] > R[2, 2]:
+        s = 2 * np.sqrt(1 + R[1, 1] - R[0, 0] - R[2, 2])
+        quat = [(R[0, 2] - R[2, 0]) / s, (R[0, 1] + R[1, 0]) / s, s / 4, (R[1, 2] + R[2, 1]) / s]
+    else:
+        s = 2 * np.sqrt(1 + R[2, 2] - R[0, 0] - R[1, 1])
+        quat = [(R[1, 0] - R[0, 1]) / s, (R[0, 2] + R[2, 0]) / s, (R[1, 2] + R[2, 1]) / s, s / 4]
+    quat = np.array(quat)
+    quat /= np.linalg.norm(quat)
+    if quat[0] < 0:
+        quat = -quat
+    return quat
+
+
+def ball_joint_angles_to_quat(angles):
+    """
+    Convert the angles of the three links of a MJCF ball joint to the joint's quaternion.
+
+    The MJCF parser expands a ball joint into three revolute links ``<joint>_x``, ``<joint>_y`` and ``<joint>_z``,
+    whose rotation is ``Rx(angle_x) @ Ry(angle_y) @ Rz(angle_z)``. This gives the quaternion of this rotation, as
+    MuJoCo stores it in ``qpos``.
+
+    Parameters
+    ----------
+    angles: list
+        [angle_x, angle_y, angle_z] in radians
+
+    Returns
+    -------
+    numpy.array
+        Unit quaternion in (w, x, y, z) format, with ``w >= 0``
+    """
+    return rotation_matrix_to_quat(_euler_rotation_matrix(angles, "xyz"))
+
+
+def quat_to_ball_joint_angles(quat):
+    """
+    Convert the quaternion of a MJCF ball joint to the angles of its three links.
+
+    This is the inverse of :func:`ball_joint_angles_to_quat`, e.g. to start the inverse kinematics from the ``qpos``
+    of a MuJoCo model. ``angle_y`` is in [-pi/2, pi/2]; at +-pi/2 (gimbal lock), ``angle_z`` is set to 0.
+
+    Parameters
+    ----------
+    quat: list or numpy.array
+        Quaternion in (w, x, y, z) format (MuJoCo convention)
+
+    Returns
+    -------
+    list
+        [angle_x, angle_y, angle_z] in radians
+    """
+    R = quat_to_rotation_matrix(quat)
+    # R = Rx(a) @ Ry(b) @ Rz(c): R[0, 2] = sin(b)
+    if abs(R[0, 2]) >= 1 - 1e-10:
+        # Gimbal lock: only a + c (b = pi/2) or a - c (b = -pi/2) is defined, choose c = 0
+        angle_y = np.sign(R[0, 2]) * np.pi / 2
+        angle_x = np.arctan2(R[2, 1], R[1, 1])
+        angle_z = 0.0
+    else:
+        angle_y = np.arcsin(R[0, 2])
+        angle_x = np.arctan2(-R[1, 2], R[2, 2])
+        angle_z = np.arctan2(-R[0, 1], R[0, 0])
+    return [angle_x, angle_y, angle_z]
