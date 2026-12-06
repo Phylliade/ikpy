@@ -35,6 +35,16 @@ def prismatic_mjcf(resources_path):
 
 # ==================== Utils Tests ====================
 
+def _rot(axis, angle):
+    """Rotation matrix around a coordinate axis"""
+    c, s = np.cos(angle), np.sin(angle)
+    return {
+        "x": np.array([[1, 0, 0], [0, c, -s], [0, s, c]]),
+        "y": np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]]),
+        "z": np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]]),
+    }[axis]
+
+
 class TestMJCFUtils:
     """Test MJCF utility functions for rotation conversions."""
 
@@ -66,6 +76,45 @@ class TestMJCFUtils:
         euler = [0, 0, 0]
         rpy = mjcf_utils.euler_to_rpy(euler, "xyz")
         np.testing.assert_array_almost_equal(rpy, [0, 0, 0])
+
+    def test_euler_sequence_lowercase_is_intrinsic(self):
+        """Lowercase letters rotate around the axes of the rotating frame"""
+        a, b, c = 0.4, -0.7, 1.1
+        np.testing.assert_allclose(
+            mjcf_utils._euler_rotation_matrix([a, b, c], "xyz"), _rot("x", a) @ _rot("y", b) @ _rot("z", c), atol=1e-12)
+        np.testing.assert_allclose(
+            mjcf_utils._euler_rotation_matrix([a, b, c], "zyx"), _rot("z", a) @ _rot("y", b) @ _rot("x", c), atol=1e-12)
+
+    def test_euler_sequence_uppercase_is_extrinsic(self):
+        """Uppercase letters rotate around the axes of the fixed frame, as in the MuJoCo compiler"""
+        a, b, c = 0.4, -0.7, 1.1
+        np.testing.assert_allclose(
+            mjcf_utils._euler_rotation_matrix([a, b, c], "XYZ"), _rot("z", c) @ _rot("y", b) @ _rot("x", a), atol=1e-12)
+        np.testing.assert_allclose(
+            mjcf_utils._euler_rotation_matrix([a, b, c], "ZYX"), _rot("x", c) @ _rot("y", b) @ _rot("z", a), atol=1e-12)
+        # Fixed-axes XYZ and rotating-axes zyx with the angles reversed are the same rotation
+        np.testing.assert_allclose(
+            mjcf_utils._euler_rotation_matrix([a, b, c], "XYZ"), mjcf_utils._euler_rotation_matrix([c, b, a], "zyx"), atol=1e-12)
+
+    def test_euler_sequence_mixed_case(self):
+        """Each letter is applied in turn: after the frame, or before it for an uppercase letter"""
+        a, b, c = 0.4, -0.7, 1.1
+        np.testing.assert_allclose(
+            mjcf_utils._euler_rotation_matrix([a, b, c], "xYz"), _rot("y", b) @ _rot("x", a) @ _rot("z", c), atol=1e-12)
+
+    @pytest.mark.parametrize("sequence,quat", [
+        # Quaternions of the body compiled by MuJoCo 4.1 for euler="30 40 50" in degrees
+        ("XYZ", [0.860042173698, 0.080804688691, 0.402198493534, 0.303371774471]),
+        ("xYz", [0.860042173698, 0.360042173698, 0.196628225529, 0.303371774471]),
+    ])
+    def test_euler_sequence_matches_mujoco(self, sequence, quat):
+        rotation = mjcf_utils._euler_rotation_matrix(np.radians([30, 40, 50]), sequence)
+        np.testing.assert_allclose(rotation, mjcf_utils.quat_to_rotation_matrix(quat), atol=1e-10)
+
+    @pytest.mark.parametrize("sequence", ["xy", "xyzx", "xyw", ""])
+    def test_invalid_euler_sequence(self, sequence):
+        with pytest.raises(ValueError, match="Invalid Euler sequence"):
+            mjcf_utils.euler_to_rpy([0.1, 0.2, 0.3], sequence)
 
     def test_xyaxes_to_rpy(self):
         """Test xyaxes to RPY conversion."""
@@ -328,6 +377,28 @@ class TestMJCFChain:
             0.5,
         ]
         np.testing.assert_allclose(frame[:3, 3], expected_position, atol=1e-12)
+
+    def test_uppercase_eulerseq_is_extrinsic(self, tmp_path):
+        """A body oriented with an uppercase eulerseq is placed like MuJoCo places it."""
+        mjcf_file = tmp_path / "extrinsic_eulerseq.xml"
+        mjcf_file.write_text("""
+<mujoco model="extrinsic_eulerseq">
+  <compiler angle="degree" eulerseq="XYZ"/>
+  <worldbody>
+    <body name="base" pos="0.1 0.2 0.3" euler="30 40 50">
+      <joint name="j" axis="0 0 1"/>
+      <body name="tip" pos="0.5 0 0"/>
+    </body>
+  </worldbody>
+</mujoco>
+""")
+        my_chain = chain.Chain.from_mjcf_file(mjcf_file, base="base", tip="tip", symbolic=False)
+
+        frame = my_chain.forward_kinematics([0, 0.7, 0])
+        # Position of the tip body computed by MuJoCo 4.1 with the joint at 0.7 rad
+        np.testing.assert_allclose(frame[:3, 3], [0.14115793676, 0.683026190026, 0.177559304191], atol=1e-10)
+        rotation = _rot("z", np.radians(50)) @ _rot("y", np.radians(40)) @ _rot("x", np.radians(30)) @ _rot("z", 0.7)
+        np.testing.assert_allclose(frame[:3, :3], rotation, atol=1e-12)
 
     @pytest.mark.parametrize("axis", ["0 0 2", "0 3 0", "1 1 0", "0 0 0.25"])
     def test_non_unit_joint_axis_is_normalized(self, tmp_path, axis):

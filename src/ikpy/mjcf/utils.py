@@ -153,12 +153,16 @@ def _euler_rotation_matrix(angles, sequence):
     """
     Build rotation matrix from Euler angles with given sequence.
 
+    Follows the ``eulerseq`` convention of the MuJoCo compiler: a lowercase letter rotates around an axis of the
+    rotating frame (intrinsic), an uppercase letter around an axis of the fixed parent frame (extrinsic).
+    The two can be mixed.
+
     Parameters
     ----------
     angles: list
         Three Euler angles in radians
     sequence: str
-        Three-letter sequence like 'xyz', 'zyx', etc.
+        Three-letter sequence like 'xyz' or 'zyx' (intrinsic), 'XYZ' (extrinsic), etc.
 
     Returns
     -------
@@ -177,11 +181,20 @@ def _euler_rotation_matrix(angles, sequence):
         c, s = np.cos(a), np.sin(a)
         return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
 
-    rotations = {'x': rx, 'y': ry, 'z': rz, 'X': rx, 'Y': ry, 'Z': rz}
+    rotations = {'x': rx, 'y': ry, 'z': rz}
+
+    if len(sequence) != 3 or any(axis not in "xyzXYZ" for axis in sequence):
+        raise ValueError("Invalid Euler sequence '{}': expected three letters among x, y, z, X, Y and Z".format(sequence))
 
     R = np.eye(3)
-    for angle, axis in zip(angles, sequence.lower()):
-        R = R @ rotations[axis](angle)
+    for angle, axis in zip(angles, sequence):
+        rotation = rotations[axis.lower()](angle)
+        if axis.islower():
+            # Axis of the rotating frame: the new rotation is applied first
+            R = R @ rotation
+        else:
+            # Axis of the fixed frame: the new rotation is applied last
+            R = rotation @ R
 
     return R
 
@@ -195,7 +208,8 @@ def euler_to_rpy(euler, sequence="xyz"):
     euler: list
         Three Euler angles in radians
     sequence: str
-        Euler sequence (e.g., 'xyz', 'zyx')
+        Euler sequence, as in the ``eulerseq`` attribute of the MJCF compiler: lowercase letters for the axes of
+        the rotating frame (e.g., 'xyz', 'zyx'), uppercase letters for the axes of the fixed frame (e.g., 'XYZ')
 
     Returns
     -------
