@@ -1,0 +1,192 @@
+Inverse kinematics
+==================
+
+The inverse kinematics is the main feature of IKPy: finding the joint positions that bring the tip of a
+chain to a target.
+
+The IK API
+----------
+
+The inverse kinematics is provided by:
+
+* :meth:`Chain.inverse_kinematics <ikpy.chain.Chain.inverse_kinematics>`, which takes the target as a
+  position and an optional orientation;
+* :meth:`Chain.inverse_kinematics_frame <ikpy.chain.Chain.inverse_kinematics_frame>`, which takes a full
+  4x4 target frame in homogeneous coordinates (position and orientation), such as the one returned by
+  :meth:`~ikpy.chain.Chain.forward_kinematics`;
+* :meth:`~ikpy.chain.Chain.inverse_kinematics_trajectory` and
+  :meth:`~ikpy.chain.Chain.inverse_kinematics_trajectory_frame`, for a sequence of targets (see
+  :ref:`ug-trajectories`).
+
+The first one builds a frame and calls the second one; both share the same options. To reach a target
+position:
+
+.. code-block:: python
+
+   joints = baxter_left_arm_chain.inverse_kinematics(target_position=[0.1, 0.5, -0.1])
+
+The result has one value per link, the inactive ones included. To reach a frame:
+
+.. code-block:: python
+
+   frame = chain.forward_kinematics(some_joints)
+   joints = chain.inverse_kinematics_frame(frame, orientation_mode="all")
+
+For targets with an orientation, see :doc:`orientation`.
+
+How it works
+------------
+
+IKPy solves the inverse kinematics as an optimization problem: it minimizes the distance between the frame
+of the tip and the target, within the bounds of the active links, with SciPy. The default optimizer is
+`scipy.optimize.least_squares <https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.least_squares.html>`__; ``optimizer="scalar"`` uses `scipy.optimize.minimize <https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.minimize.html>`__ instead
+(the default before IKPy 3.3).
+
+The residual minimized by the solver is available as :func:`ikpy.inverse_kinematics.target_error`, to check
+a solution:
+
+.. code-block:: python
+
+   import numpy as np
+   from ikpy.inverse_kinematics import target_error
+
+   error = np.linalg.norm(target_error(chain, joints, frame, orientation_mode="all"))
+
+A target out of reach gets the closest configuration the optimizer finds, without an error.
+
+Optimizer options
+-----------------
+
+Two arguments bound the work of the optimizer, and they mean the same thing whichever optimizer and backend
+you use:
+
+.. code-block:: python
+
+   chain.inverse_kinematics(
+       target_position=target,
+       optimizer_budget=10,  # approximate number of evaluations allowed
+       tol=1e-4,             # convergence tolerance
+   )
+
+``optimizer_budget`` is a budget rather than a hard cap: an optimizer finishing a gradient estimation can
+overshoot it slightly. Use it to trade accuracy for speed in real-time loops.
+
+Everything else goes through ``optimizer_kwargs``, forwarded as-is to the SciPy optimizer in use:
+
+.. code-block:: python
+
+   chain.inverse_kinematics(target_position=target, optimizer_kwargs={"loss": "soft_l1"})
+
+The bounds are derived from the limits of the links, so they cannot be set there, and neither can an option
+that ``optimizer_budget`` or ``tol`` already sets.
+
+``regularization_parameter`` adds a term that pulls the solution towards the starting point, for smoother
+motions at the price of some accuracy.
+
+.. note::
+
+   ``max_iter`` was ignored for several versions and is deprecated since IKPy 4.1: use
+   ``optimizer_budget``. On the JAX backend, ``scipy_max_nfev`` is deprecated in the same way.
+
+Starting points and multi-start
+-------------------------------
+
+The optimizer is local: it converges to the solution closest to its starting point, ``initial_position``
+(by default 0 for every active link, the value of the mask for every held link). In the usual case, give the
+current configuration of the robot:
+
+.. code-block:: python
+
+   joints = chain.inverse_kinematics(target_position, initial_position=current_joints)
+
+A configuration given as ``initial_position`` mirrors the ``active_links_mask``: a number for each active
+link, ``False`` for each held link (see :ref:`ug-active-links-mask`).
+
+When a single start lands in a poor local minimum, give several starting points: the best solution is
+returned.
+
+.. code-block:: python
+
+   # 20 starting points drawn in the joint limits
+   chain.inverse_kinematics(target, initial_position=20)
+
+   # The given points, plus 9 drawn ones
+   chain.inverse_kinematics(target, initial_position={"points": [current_joints], "n": 9, "seed": 0})
+
+   # 10 drawn points, reproducible
+   chain.inverse_kinematics(target, initial_position={"n": 10, "seed": 0})
+
+   # The starting points themselves, a list of configurations of shape (n_starts, n_links)
+   chain.inverse_kinematics(target, initial_position=[home_joints, current_joints])
+
+Starting points are drawn uniformly within the bounds of the active links, and within a full turn for a
+revolute link without bounds.
+
+To get every distinct solution of a target rather than the best one (elbow up and elbow down, wrist
+flipped...), ``chain._inverse_kinematics_solutions_frame(frame, initial_position=20, max_error=1e-3)``
+returns them sorted by error. It is kept out of the main API, but documented for that use.
+
+.. _ug-trajectories:
+
+Trajectories
+------------
+
+A single IK call jumps to the solution closest to its starting point, which can be far from where the robot
+is. To move from one pose to another, interpolate the frames and solve them in sequence: each step starts
+from the previous solution, so the joint motion stays continuous:
+
+.. code-block:: python
+
+   from ikpy.utils import geometry
+
+   start = chain.forward_kinematics(current_joints)
+   end = geometry.to_transformation_matrix(target_position, target_orientation)
+   frames = geometry.interpolate_frames(start, end, n_steps=50)   # straight line, constant-speed rotation
+
+   trajectory = chain.inverse_kinematics_trajectory_frame(frames, initial_position=current_joints, orientation_mode="all")
+   for joints in trajectory:   # one row per frame
+       robot.move_to(joints)
+
+:meth:`~ikpy.chain.Chain.inverse_kinematics_trajectory` takes arrays of positions and orientations instead of
+frames. Any list of frames works, such as the waypoints of a path planner. An int or a dict as
+``initial_position`` runs the multi-start on the first step, which picks the branch of solutions the
+trajectory then follows, and ``regularization_parameter`` smooths the joint motion.
+
+The JAX backend
+---------------
+
+Kinematics can also run on `JAX <https://jax.readthedocs.io>`_, with JIT compilation and an analytical
+Jacobian computed by automatic differentiation. It is optional:
+
+.. code-block:: bash
+
+   pip install 'ikpy[jax]'
+
+Select it with ``backend="jax"``, on ``forward_kinematics`` and on every inverse kinematics method:
+
+.. code-block:: python
+
+   joints = chain.inverse_kinematics(target_position=[0.5, 0.2, 0.3], backend="jax")
+
+``optimizer_budget``, ``tol`` and ``optimizer_kwargs`` work the same way. The JAX backend always uses
+`scipy.optimize.least_squares <https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.least_squares.html>`__, with a few options of its own:
+
+.. code-block:: python
+
+   chain.inverse_kinematics(
+       target_position=target,
+       backend="jax",
+       optimizer_budget=10,
+       scipy_method="trf",            # "trf", "dogbox" or "lm"
+       scipy_x_scale="jac",           # auto-scaling (default)
+       use_analytical_jacobian=True,  # False for finite differences
+   )
+
+Options meant for the NumPy optimizer (such as ``optimizer="scalar"`` or ``regularization_parameter``) are
+ignored by the JAX backend, with a warning.
+
+The functions of a chain are compiled when the JAX backend is first used (from one to a few seconds);
+later calls are fast. ``jax_precompile=False``, on the constructor or ``from_urdf_file``, defers the
+compilation of each function to its first call. JAX pays off on chains of 5 joints or more, in trajectory
+tracking and real-time loops; for simple chains and one-off computations, the NumPy backend avoids the
+compilation overhead. See :mod:`ikpy.jax_backend`.

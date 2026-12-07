@@ -11,6 +11,7 @@
    jax_backend
    utils/geometry
    utils/jax_geometry
+   utils/plot
    urdf/URDF.rst
    urdf/utils
    mjcf/MJCF.rst

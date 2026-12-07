@@ -301,7 +301,7 @@ Follow this IPython [notebook](https://github.com/Phylliade/ikpy/blob/master/tut
 
 ## Guides and Tutorials
 
-Go to the [wiki](https://github.com/Phylliade/ikpy/wiki). It should introduce you to the basic concepts of IKPy.
+Go to the [user guide](https://phylliade.github.io/ikpy/user_guide/index.html). It introduces the basic concepts of IKPy, starting with [Getting started](https://phylliade.github.io/ikpy/user_guide/getting_started.html).
 
 ## API Documentation
 
@@ -322,7 +322,7 @@ In terms of dependencies, it requires `numpy` and `scipy`.
 
 ## Contributing
 
-IKPy is designed to be easily customisable: you can add your own IK methods or robot representations \(such as DH-Parameters\) using a dedicated [developer API](https://github.com/Phylliade/ikpy/wiki/Contributing).
+IKPy is designed to be easily customisable: you can describe your robot with your own link representations \(such as DH-Parameters\), see [Chains and links](https://phylliade.github.io/ikpy/user_guide/chain.html#links), and tune the optimizer, see [Inverse kinematics](https://phylliade.github.io/ikpy/user_guide/inverse_kinematics.html).
 
 Contributions are welcome: if you have an awesome patented \(but also open-source!\) IK method, don't hesitate to propose adding it to the library!
 
