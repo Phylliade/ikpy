@@ -9,7 +9,7 @@ jobs:
       - uses: actions/checkout@v7
         name: "Checkout branch"
       - name: "Lint with ruff"
-        uses: astral-sh/ruff-action@v4
+        uses: astral-sh/ruff-action@v4.1.0
         with:
           args: "check"
           src: "src tests scripts"
