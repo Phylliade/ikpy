@@ -93,10 +93,9 @@ class Chain:
         One element per link: ``True`` for an active link, moved by the inverse kinematics, or a number for an
         inactive link, held at that value. An active prismatic link must have finite bounds. Defaults to every
         link active, except the fixed links and the prismatic links without a bound, held at 0 (clipped to their
-        bounds); the resulting
-        mask is :attr:`links_mask`, which can be edited and given back For example ``[0, 0.3, True, True, True, 0]`` moves the links 2 to 4
-        and holds the second one at 0.3. Defaults to every link active. ``False`` (an inactive link whose value is
-        read from the starting point) is deprecated: give the value instead
+        bounds); the resulting mask is :attr:`links_mask`, which can be edited and given back.
+        For example ``[0, 0.3, True, True, True, 0]`` moves the links 2 to 4 and holds the second one at 0.3.
+        ``False`` (an inactive link whose value is read from the starting point) is deprecated: give the value instead.
     name: str
         The name of the Chain
     urdf_metadata
