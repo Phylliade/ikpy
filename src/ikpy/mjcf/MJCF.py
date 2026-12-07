@@ -202,7 +202,8 @@ def _parse_joint(joint_elem, compiler_settings, default_settings):
         "type": attributes.get("type", "hinge"),  # Default is hinge (revolute)
         "axis": [0.0, 0.0, 1.0],  # Default axis in MJCF
         "range": [-np.inf, np.inf],
-        "pos": [0, 0, 0]
+        "pos": [0, 0, 0],
+        "ref": 0.0
     }
 
     # Parse joint-specific position (offset within the body)
@@ -219,6 +220,12 @@ def _parse_joint(joint_elem, compiler_settings, default_settings):
         if compiler_settings["angle"] == "degree" and joint_info["type"] in ["hinge", "ball"]:
             range_vals = [np.radians(r) for r in range_vals]
         joint_info["range"] = range_vals
+
+    # Parse the reference position: the joint value at which the body has the pose given in the file
+    if "ref" in attributes:
+        joint_info["ref"] = float(attributes["ref"])
+        if compiler_settings["angle"] == "degree" and joint_info["type"] == "hinge":
+            joint_info["ref"] = np.radians(joint_info["ref"])
 
     # Check limited attribute ("auto", the default, means limited when a range is given)
     if attributes.get("limited", "auto").lower() in ["false", "0"]:
@@ -359,14 +366,21 @@ def _traverse_body_tree(defaults, body_elem, compiler_settings, chain_path, base
             child_offset = (-anchor).tolist()
 
             # Map MJCF joint types to IKPy joint types
+            # MuJoCo moves the joint by its value minus ref: put the motion by -ref in the origin of the link
+            ref = joint_info["ref"]
             if joint_info["type"] in ["hinge", "revolute"]:
                 ikpy_type = "revolute"
                 rotation_axis = _normalized_joint_axis(joint_info)
                 translation_axis = None
+                if ref != 0:
+                    origin_rotation = geometry.rpy_matrix(*origin_orientation) @ geometry.axis_rotation_matrix(rotation_axis, -ref)
+                    origin_orientation = mjcf_utils.rotation_matrix_to_rpy(origin_rotation)
             elif joint_info["type"] in ["slide", "prismatic"]:
                 ikpy_type = "prismatic"
                 rotation_axis = None
                 translation_axis = _normalized_joint_axis(joint_info)
+                if ref != 0:
+                    origin_translation = (np.array(origin_translation) - ref * geometry.rpy_matrix(*origin_orientation) @ translation_axis).tolist()
             elif joint_info["type"] == "ball":
                 chain_path.extend(_ball_joint_links(joint_info, origin_translation, origin_orientation))
                 continue
