@@ -9,6 +9,7 @@ If you're here to follow the tutorials, not develop them, jump to the [wiki](htt
 There are also some notebooks to help you getting started. Currently available notebooks :
 
 * [Quickstart](./tutorials/Quickstart.ipynb)
+* [Create a chain from scratch](./tutorials/Create%20a%20chain%20from%20scratch.ipynb) : Build a chain by hand with `ikpy.link`, choose its active links, and run the forward and inverse kinematics
 * [Inverse Kinematics with the Ergo Jr](./tutorials/Inverse%20Kinematics%20with%20ErgoJr.ipynb) : A demo of IKPy using the ErgoJr
 * [Moving the Poppy Torso using Inverse Kinematics](./tutorials/Moving%20the%20Poppy%20Torso%20using%20Inverse%20Kinematics.ipynb)
 
