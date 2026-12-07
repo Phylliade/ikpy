@@ -1,4 +1,3 @@
-# coding= utf8
 """
 This module contains the functions used to parse BVH (Biovision Hierarchy) motion capture files.
 
@@ -21,14 +20,13 @@ of the file, whatever the rotation order of the joints.
 For more information on the format, see: https://research.cs.wisc.edu/graphics/Courses/cs-838-1999/Jeff/BVH.html
 """
 
-import numpy as np
 import warnings
+
+import numpy as np
 
 # Ikpy imports
 from ikpy import link as lib_link
-from ikpy import logs
-from ikpy import selection
-
+from ikpy import logs, selection
 
 _AXES = {"X": [1, 0, 0], "Y": [0, 1, 0], "Z": [0, 0, 1]}
 
@@ -65,8 +63,7 @@ class BVHJoint:
         self.channel_index = channel_index
 
     def __repr__(self):
-        return "BVHJoint name={} offset={} channels={} children={}".format(
-            self.name, self.offset.tolist(), self.channels, [child.name for child in self.children])
+        return f"BVHJoint name={self.name} offset={self.offset.tolist()} channels={self.channels} children={[child.name for child in self.children]}"
 
     @property
     def is_leaf(self):
@@ -93,7 +90,7 @@ class BVHJoint:
             path.append(joint)
             joint = joint.parent
         if joint is None:
-            raise ValueError("Joint {} is not a descendant of joint {}".format(descendant.name, self.name))
+            raise ValueError(f"Joint {descendant.name} is not a descendant of joint {self.name}")
         path.append(self)
         return path[::-1]
 
@@ -137,8 +134,7 @@ class BVHSkeleton:
         return None
 
     def __repr__(self):
-        return "BVHSkeleton roots={} joints={} channels={} frames={}".format(
-            [root.name for root in self.roots], sum(1 for _ in self.iter_joints()), self.n_channels, self.n_frames)
+        return f"BVHSkeleton roots={[root.name for root in self.roots]} joints={sum(1 for _ in self.iter_joints())} channels={self.n_channels} frames={self.n_frames}"
 
 
 class _Tokens:
@@ -164,14 +160,14 @@ class _Tokens:
     def expect(self, expected):
         token = self.next()
         if token != expected:
-            raise ValueError("Malformed BVH file: expected '{}', got '{}'".format(expected, token))
+            raise ValueError(f"Malformed BVH file: expected '{expected}', got '{token}'")
         return token
 
     def floats(self, n):
         try:
             return [float(self.next()) for _ in range(n)]
         except ValueError as error:
-            raise ValueError("Malformed BVH file: expected {} numbers ({})".format(n, error))
+            raise ValueError(f"Malformed BVH file: expected {n} numbers ({error})") from error
 
 
 def _parse_joint(tokens, name, parent, channel_index):
@@ -189,7 +185,7 @@ def _parse_joint(tokens, name, parent, channel_index):
                 channel = tokens.next()
                 axis, kind = channel[0].upper(), channel[1:].lower()
                 if axis not in _AXES or kind not in ("rotation", "position"):
-                    raise ValueError("Unknown BVH channel: {} (joint {})".format(channel, name))
+                    raise ValueError(f"Unknown BVH channel: {channel} (joint {name})")
                 joint.channels.append(axis + kind)
             joint.channel_index = channel_index
             channel_index += n_channels
@@ -205,7 +201,7 @@ def _parse_joint(tokens, name, parent, channel_index):
         elif token == "}":
             return joint, channel_index
         else:
-            raise ValueError("Malformed BVH file: unexpected token '{}' in joint {}".format(token, name))
+            raise ValueError(f"Malformed BVH file: unexpected token '{token}' in joint {name}")
 
 
 def parse_bvh(bvh_file):
@@ -221,7 +217,7 @@ def parse_bvh(bvh_file):
     BVHSkeleton
         The skeleton, with the motion data of the file
     """
-    with open(bvh_file, "r") as fd:
+    with open(bvh_file) as fd:
         tokens = _Tokens(fd.read())
 
     tokens.expect("HIERARCHY")
@@ -248,12 +244,11 @@ def parse_bvh(bvh_file):
         if n_channels > 0:
             available_frames = len(values) // n_channels
             if available_frames * n_channels != len(values) or available_frames != n_frames:
-                warnings.warn("BVH file {} announces {} frames of {} channels but contains {} values: using {} frames".format(
-                    bvh_file, n_frames, n_channels, len(values), available_frames))
+                warnings.warn(f"BVH file {bvh_file} announces {n_frames} frames of {n_channels} channels but contains {len(values)} values: using {available_frames} frames")
             motion = values[:available_frames * n_channels].reshape((available_frames, n_channels))
 
     skeleton = BVHSkeleton(roots, n_channels, motion, frame_time)
-    logs.logger.debug("Parsed BVH file {}: {}".format(bvh_file, skeleton))
+    logs.logger.debug(f"Parsed BVH file {bvh_file}: {skeleton}")
     return skeleton
 
 
@@ -279,7 +274,7 @@ def _resolve_path(skeleton, base, tip):
     else:
         start = skeleton.find(base)
         if start is None:
-            raise ValueError("Joint '{}' not found in the BVH file. Available joints: {}".format(base, [joint.name for joint in skeleton.iter_joints()]))
+            raise ValueError(f"Joint '{base}' not found in the BVH file. Available joints: {[joint.name for joint in skeleton.iter_joints()]}")
     if tip is None:
         children_of = {joint: joint.children for joint in start.iter_joints()}
         end = selection.unique_leaf(children_of, start, "joints", lambda joint: joint.name)
@@ -287,10 +282,10 @@ def _resolve_path(skeleton, base, tip):
         end = start.find(tip)
         if end is None:
             if skeleton.find(tip) is None:
-                raise ValueError("Joint '{}' not found in the BVH file. Available joints: {}".format(tip, [joint.name for joint in skeleton.iter_joints()]))
-            raise ValueError("Joint '{}' is not a descendant of joint '{}' in the BVH file".format(tip, start.name))
+                raise ValueError(f"Joint '{tip}' not found in the BVH file. Available joints: {[joint.name for joint in skeleton.iter_joints()]}")
+            raise ValueError(f"Joint '{tip}' is not a descendant of joint '{start.name}' in the BVH file")
     path = start.path_to(end)
-    logs.logger.debug("BVH chain: {}".format([joint.name for joint in path]))
+    logs.logger.debug(f"BVH chain: {[joint.name for joint in path]}")
     return path
 
 
@@ -303,13 +298,12 @@ def _resolve_legacy_path(skeleton, base_elements):
         base_elements = list(base_elements)
         start = skeleton.find(base_elements[0])
         if start is None:
-            raise ValueError("Joint '{}' not found in the BVH file. Available joints: {}".format(
-                base_elements[0], [joint.name for joint in skeleton.iter_joints()]))
+            raise ValueError(f"Joint '{base_elements[0]}' not found in the BVH file. Available joints: {[joint.name for joint in skeleton.iter_joints()]}")
         path = [start]
         for name in base_elements[1:]:
             target = path[-1].find(name)
             if target is None or target is path[-1]:
-                raise ValueError("Joint '{}' is not a descendant of joint '{}' in the BVH file".format(name, path[-1].name))
+                raise ValueError(f"Joint '{name}' is not a descendant of joint '{path[-1].name}' in the BVH file")
             path.extend(path[-1].path_to(target)[1:])
         stop_at_last = len(base_elements) > 1
 
@@ -318,7 +312,7 @@ def _resolve_legacy_path(skeleton, base_elements):
         while not path[-1].is_leaf:
             path.append(path[-1].children[0])
 
-    logs.logger.debug("BVH chain: {}".format([joint.name for joint in path]))
+    logs.logger.debug(f"BVH chain: {[joint.name for joint in path]}")
     return path
 
 
@@ -341,13 +335,13 @@ def _chain_links(skeleton, base, tip, tip_offset, scale, legacy=None):
             else:
                 # Position channels are absolute: they replace the offset
                 joint_type, rest_value = "prismatic", joint.offset["XYZ".index(channel[0])]
-            specs.append(("{}_{}".format(joint.name, channel), origin if k == 0 else np.zeros(3), axis, joint_type, joint.channel_index + k, rest_value))
+            specs.append((f"{joint.name}_{channel}", origin if k == 0 else np.zeros(3), axis, joint_type, joint.channel_index + k, rest_value))
 
     last_joint = path[-1]
     if tip_offset is not None:
         specs.append(("last_joint", np.array(tip_offset, dtype=float), None, "fixed", None, 0.0))
     elif last_joint.end_site is not None:
-        specs.append(("{}_end_site".format(last_joint.name), last_joint.end_site * scale, None, "fixed", None, 0.0))
+        specs.append((f"{last_joint.name}_end_site", last_joint.end_site * scale, None, "fixed", None, 0.0))
     return specs
 
 

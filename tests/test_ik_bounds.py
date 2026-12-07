@@ -5,7 +5,6 @@ import pytest
 from ikpy import chain
 from ikpy import inverse_kinematics as ik
 
-
 XY_TABLE_ARM = "../resources/prismatic/xy_table_arm.urdf"
 
 

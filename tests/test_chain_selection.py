@@ -1,14 +1,13 @@
 """Selecting a chain with base and tip, in the three formats, and the deprecated base_elements"""
 import json
+
 import numpy as np
 import pytest
 
 # ikpy imports
-from ikpy import chain
-from ikpy import selection
+from ikpy import chain, selection
 from ikpy.bvh import BVH
 from ikpy.urdf import URDF
-
 
 BAXTER = "../resources/baxter/baxter.urdf"
 POPPY_TORSO = "../resources/poppy_torso/poppy_torso.URDF"

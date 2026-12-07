@@ -1,9 +1,9 @@
-# coding= utf8
 """Tests for the MJCF parser module."""
 import os
+
+import matplotlib.pyplot as plt
 import numpy as np
 import pytest
-import matplotlib.pyplot as plt
 
 # ikpy imports
 from ikpy import chain
@@ -335,7 +335,7 @@ class TestMJCFChain:
         axis_vector = np.array([float(x) for x in axis.split()])
         unit_axis = axis_vector / np.linalg.norm(axis_vector)
         mjcf_file = tmp_path / "non_unit_axis.xml"
-        mjcf_file.write_text("""
+        mjcf_file.write_text(f"""
 <mujoco model="non_unit_axis">
   <worldbody>
     <body name="base">
@@ -349,7 +349,7 @@ class TestMJCFChain:
     </body>
   </worldbody>
 </mujoco>
-""".format(axis=axis))
+""")
         my_chain = chain.Chain.from_mjcf_file(mjcf_file, base="base", tip="tip", symbolic=False)
 
         angle, distance = 0.7, 0.3
@@ -527,7 +527,7 @@ class TestMJCFIntegration:
         ik_result = ur5e_chain.inverse_kinematics(target_position=target_position)
 
         print("\nIK result (joint angles in radians):")
-        for i, (link, angle) in enumerate(zip(ur5e_chain.links, ik_result)):
+        for link, angle in zip(ur5e_chain.links, ik_result):
             if link.joint_type == "revolute":
                 print(f"  {link.name}: {angle:.4f} rad ({np.degrees(angle):.2f} deg)")
 
@@ -735,7 +735,9 @@ ANCHOR_MJCF = """
 """
 
 
-def _homogeneous(rotation=np.eye(3), translation=(0, 0, 0)):
+def _homogeneous(rotation=None, translation=(0, 0, 0)):
+    if rotation is None:
+        rotation = np.eye(3)
     frame = np.eye(4)
     frame[:3, :3] = rotation
     frame[:3, 3] = translation

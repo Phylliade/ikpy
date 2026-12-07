@@ -5,3 +5,24 @@ requires = [
 ]
 build-backend = "setuptools.build_meta"
 
+[tool.ruff]
+line-length = 120
+extend-exclude = ["doc", "research", "contrib", "tutorials"]
+
+[tool.ruff.lint]
+select = [
+  "E",   # pycodestyle errors
+  "W",   # pycodestyle warnings
+  "F",   # pyflakes
+  "I",   # import sorting
+  "UP",  # pyupgrade
+  "B",   # flake8-bugbear
+]
+ignore = [
+  "E501",  # line length is left to the formatter of each contributor
+  "B905",  # zip() without strict=: too noisy for the kinematics loops
+  "B028",  # warnings without stacklevel: to be reviewed one by one
+]
+
+[tool.typos.files]
+extend-exclude = ["doc/_build", "resources", "research", "contrib", "*.ipynb"]

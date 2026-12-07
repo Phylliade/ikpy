@@ -1,11 +1,9 @@
-# coding= utf8
-import numpy as np
 import matplotlib.animation
 import matplotlib.pyplot as plt  # noqa: F401
+import numpy as np
 
 # Ikpy imports
 from ikpy.utils import geometry
-
 
 # Colors of each directions axes. For ex X is green
 directions_colors = ["green", "cyan", "orange"]
@@ -109,7 +107,7 @@ def plot_target_trajectory(targets_x, targets_y, targets_z, ax):
 
 
 def init_3d_figure():
-    from mpl_toolkits.mplot3d import axes3d, Axes3D  # noqa: F401
+    from mpl_toolkits.mplot3d import Axes3D, axes3d  # noqa: F401
     fig = matplotlib.pyplot.figure()
     ax = fig.add_subplot(111, projection='3d')
 

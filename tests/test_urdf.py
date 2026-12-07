@@ -1,12 +1,13 @@
 import os
+
 import matplotlib.pyplot as plt
 import numpy as np
 
 # ikpy imports
 from ikpy import chain
-from ikpy.utils import plot
 from ikpy.urdf import URDF
 from ikpy.urdf.utils import get_urdf_tree
+from ikpy.utils import plot
 
 
 def test_urdf_chain(resources_path, interactive):

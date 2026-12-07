@@ -7,13 +7,12 @@ import pytest
 # ikpy imports
 from ikpy import chain
 
-
 PANDA = "../resources/franka_panda/panda.urdf"
 PEPPER = "../resources/pepper/pepper.urdf"
 
 
 def _urdf(joint_type, axis, extra=""):
-    return """<?xml version="1.0" ?>
+    return f"""<?xml version="1.0" ?>
 <robot name="kdl_robot">
   <link name="base_link"/>
   <link name="link1"/>
@@ -25,7 +24,7 @@ def _urdf(joint_type, axis, extra=""):
     {extra}
   </joint>
 </robot>
-""".format(joint_type=joint_type, axis=axis, extra=extra)
+"""
 
 
 def _write(tmp_path, content, name="robot.urdf"):

@@ -8,16 +8,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         name: "Checkout branch"
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v6
+      - name: "Lint with ruff"
+        uses: astral-sh/ruff-action@v3
         with:
-          python-version: 3.12
-      - name: "Linting test"
-        run: |
-          pip install flake8
-      - name: "Linting test"
-        run: |
-          flake8 src
+          args: "check src tests scripts"
+      - name: "Check spelling with typos"
+        uses: crate-ci/typos@v1
+        with:
+          files: src tests scripts README.md doc tutorials.md
 
   test:
     name: Tests

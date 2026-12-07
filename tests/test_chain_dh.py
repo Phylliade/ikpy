@@ -1,15 +1,15 @@
-from ikpy.chain import Chain
-from ikpy.link import DHLink, OriginLink
-import pytest
-from ikpy.utils import plot
-
-import matplotlib.pyplot as plt
-
-import numpy as np
 from math import pi
 
+import matplotlib.pyplot as plt
+import numpy as np
+import pytest
 
-class UR10():
+from ikpy.chain import Chain
+from ikpy.link import DHLink, OriginLink
+from ikpy.utils import plot
+
+
+class UR10:
     def __init__(self):
         self.robot_name = 'UR10'
         self.home_config = [0, -pi / 2, 0, -pi / 2, 0, 0]

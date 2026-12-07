@@ -1,18 +1,17 @@
-# coding= utf8
 """
 This module contains the main functions used to parse URDF files.
 """
 
-import xml.etree.ElementTree as ET
-import json
-import numpy as np
 import itertools
+import json
 import warnings
+import xml.etree.ElementTree as ET
+
+import numpy as np
 
 # Ikpy imports
 from ikpy import link as lib_link
-from ikpy import logs
-from ikpy import selection
+from ikpy import logs, selection
 
 
 def _find_next_joint(root, current_link, next_joint_name):
@@ -68,7 +67,7 @@ def _find_next_joint(root, current_link, next_joint_name):
 
     if search_by_name and not has_next:
         available = [j.attrib["name"] for j in root.findall("joint")]
-        raise ValueError("Error: joint '{}' given but not found in the URDF. Available joints: {}".format(next_joint_name, available))
+        raise ValueError(f"Error: joint '{next_joint_name}' given but not found in the URDF. Available joints: {available}")
 
     return has_next, next_joint
 
@@ -110,7 +109,7 @@ def _find_next_link(root, current_joint, next_link_name):
 
     if given_next_link and not has_next:
         available = [lk.attrib["name"] for lk in root.findall("link")]
-        raise ValueError("Error: link '{}' given but not found in the URDF. Available links: {}. If your robot has no 'base_link', pass the name of its root link with base_elements=[...]".format(next_link_name, available))
+        raise ValueError(f"Error: link '{next_link_name}' given but not found in the URDF. Available links: {available}. If your robot has no 'base_link', pass the name of its root link with base_elements=[...]")
 
     return has_next, next_link
 
@@ -122,7 +121,7 @@ def _find_parent_link(root, joint_name):
                            for joint in root.iter("joint")
                            if joint.attrib["name"] == joint_name)
     except StopIteration:
-        raise ValueError("Unable to locate the parent link")
+        raise ValueError("Unable to locate the parent link") from None
 
     return parent_link
 
@@ -169,13 +168,13 @@ def _parse_urdf(urdf_file):
     tree = ET.parse(urdf_file)
     root = tree.getroot()
     if root.tag != "robot":
-        raise ValueError("Expected a URDF file (root element 'robot'), got '{}' in {}".format(root.tag, urdf_file))
+        raise ValueError(f"Expected a URDF file (root element 'robot'), got '{root.tag}' in {urdf_file}")
     for element in root.iter():
         unexpanded = "xacro" in element.tag or any("$(" in value or "${" in value for value in element.attrib.values())
         if unexpanded:
             raise ValueError(
-                "{} is a xacro file, not a URDF file: it contains macros or expressions that must be expanded "
-                "first, with `xacro {} > robot.urdf` (ROS) or `python -m xacro`".format(urdf_file, urdf_file))
+                f"{urdf_file} is a xacro file, not a URDF file: it contains macros or expressions that must be expanded "
+                f"first, with `xacro {urdf_file} > robot.urdf` (ROS) or `python -m xacro`")
     return root
 
 
@@ -221,17 +220,17 @@ def _urdf_node(element, links, joints):
     """
     if isinstance(element, dict):
         if set(element) != {"name", "type"} or element["type"] not in ("link", "joint"):
-            raise ValueError('A URDF element given as a dict must be {{"name": ..., "type": "link"}} or {{"name": ..., "type": "joint"}}, got {}'.format(element))
+            raise ValueError(f'A URDF element given as a dict must be {{"name": ..., "type": "link"}} or {{"name": ..., "type": "joint"}}, got {element}')
         kind, name = element["type"], element["name"]
         namespace = links if kind == "link" else joints
         if name not in namespace:
-            raise ValueError("'{}' is not a {} of the URDF. {}s: {}".format(name, kind, kind.capitalize(), list(namespace)))
+            raise ValueError(f"'{name}' is not a {kind} of the URDF. {kind.capitalize()}s: {list(namespace)}")
         return (kind, name)
     if element in links:
         return ("link", element)
     if element in joints:
         return ("joint", element)
-    raise ValueError("'{}' is neither a link nor a joint of the URDF. Links: {}. Joints: {}".format(element, list(links), list(joints)))
+    raise ValueError(f"'{element}' is neither a link nor a joint of the URDF. Links: {list(links)}. Joints: {list(joints)}")
 
 
 def _resolve_urdf_chain(root, base, tip):
@@ -281,9 +280,9 @@ def _legacy_urdf_chain(root, base_elements, base_element_type):
         # The same as before, but swap link and joint
         node_type = "link"
     else:
-        raise ValueError("Unknown type: {}".format(base_element_type))
+        raise ValueError(f"Unknown type: {base_element_type}")
 
-    # Parcours récursif de la structure de la chain
+    # Recursive traversal of the structure of the chain
     while has_next:
         if len(base_elements) != 0:
             next_element = base_elements.pop(0)
@@ -328,10 +327,10 @@ def _joint_to_link(joint, symbolic):
     joint_type = joint.attrib["type"]
     if joint_type in ("floating", "planar"):
         # Like KDL: these joints have no single joint value, the chain goes through them as through a fixed joint
-        warnings.warn("Joint {} is of type '{}', which has several degrees of freedom: it is treated as a fixed joint, as KDL does".format(name, joint_type))
+        warnings.warn(f"Joint {name} is of type '{joint_type}', which has several degrees of freedom: it is treated as a fixed joint, as KDL does")
         joint_type = "fixed"
     if joint_type not in ["revolute", "continuous", "prismatic", "fixed"]:
-        raise ValueError("Unknown joint type: {}".format(joint_type))
+        raise ValueError(f"Unknown joint type: {joint_type}")
 
     axis = joint.find("axis")
     if axis is not None:
@@ -340,16 +339,16 @@ def _joint_to_link(joint, symbolic):
         else:
             # The xyz attribute is required by the URDF specification; fall back on the
             # same default as a missing axis element, but let the user know
-            warnings.warn("Joint {} has an 'axis' element without an 'xyz' attribute. Defaulting to the URDF default axis (1, 0, 0)".format(name))
+            warnings.warn(f"Joint {name} has an 'axis' element without an 'xyz' attribute. Defaulting to the URDF default axis (1, 0, 0)")
             axis_xyz = "1 0 0"
         axis_vector = np.array([float(x) for x in axis_xyz.split()])
         if joint_type != "fixed":
             norm = np.linalg.norm(axis_vector)
             if norm == 0:
-                raise ValueError("Joint {} has a zero axis".format(name))
+                raise ValueError(f"Joint {name} has a zero axis")
             if not np.isclose(norm, 1.0):
                 # Like KDL: the axis is a direction, its length is meaningless
-                warnings.warn("Joint {} has a non-unit axis {}: it is normalized".format(name, axis_vector.tolist()))
+                warnings.warn(f"Joint {name} has a non-unit axis {axis_vector.tolist()}: it is normalized")
                 axis_vector = axis_vector / norm
         if joint_type in ("revolute", "continuous"):
             rotation = axis_vector.tolist()
@@ -358,9 +357,9 @@ def _joint_to_link(joint, symbolic):
             rotation = None
             translation = axis_vector.tolist()
         elif joint_type == "fixed":
-            warnings.warn("Joint {} is of type: fixed, but has an 'axis' attribute defined. This is not in the URDF spec and thus this axis is ignored".format(name))
+            warnings.warn(f"Joint {name} is of type: fixed, but has an 'axis' attribute defined. This is not in the URDF spec and thus this axis is ignored")
         else:
-            raise ValueError("Unknown joint type with an axis: {}, {}".format(joint_type, axis))
+            raise ValueError(f"Unknown joint type with an axis: {joint_type}, {axis}")
     elif joint_type in ("revolute", "continuous"):
         # No axis element at all: the URDF specification defaults the
         # joint axis to (1, 0, 0)
@@ -390,7 +389,7 @@ def _joint_to_link(joint, symbolic):
     mimic_offset = 0.0
     if mimic is not None:
         if "joint" not in mimic.attrib:
-            raise ValueError("Joint {} has a 'mimic' element without a 'joint' attribute".format(name))
+            raise ValueError(f"Joint {name} has a 'mimic' element without a 'joint' attribute")
         mimic_joint = mimic.attrib["joint"]
         if "multiplier" in mimic.attrib:
             mimic_multiplier = float(mimic.attrib["multiplier"])

@@ -1,4 +1,3 @@
-# coding= utf8
 """
 Selection of a kinematic chain inside a tree: the common vocabulary of the URDF, MJCF and BVH parsers.
 
@@ -32,10 +31,10 @@ def resolve_selection(base=None, tip=None, tip_offset=None, base_elements=None, 
 
     legacy = None
     if base_elements is not None or base_element_type is not None:
-        hint = "base='{}'".format(base_elements[0]) if base_elements else "base=..."
+        hint = f"base='{base_elements[0]}'" if base_elements else "base=..."
         warnings.warn(
             "base_elements and base_element_type are deprecated and will be removed in IKPy 5.0: select the chain with "
-            "{} and tip=..., the path between the two is found automatically (see Chain.from_urdf_file)".format(hint),
+            f"{hint} and tip=..., the path between the two is found automatically (see Chain.from_urdf_file)",
             DeprecationWarning, stacklevel=stacklevel)
         legacy = (base_elements, base_element_type if base_element_type is not None else "link")
 
@@ -51,7 +50,7 @@ def path_between(parent_of, base, tip, display=str):
     while path[-1] != base:
         parent = parent_of.get(path[-1])
         if parent is None:
-            raise ValueError("'{}' is not below '{}' in the tree: the chain must go from an element to one of its descendants".format(display(tip), display(base)))
+            raise ValueError(f"'{display(tip)}' is not below '{display(base)}' in the tree: the chain must go from an element to one of its descendants")
         path.append(parent)
     return path[::-1]
 
@@ -74,12 +73,12 @@ def unique_leaf(children_of, base, kind, display=str):
     """Return the only leaf below a node, or raise a ValueError listing the leaves to choose a tip from"""
     leaves = leaves_below(children_of, base)
     if len(leaves) != 1:
-        raise ValueError("Several {} end the tree below '{}': {}. Choose the end of the chain with tip=...".format(kind, display(base), [display(leaf) for leaf in leaves]))
+        raise ValueError(f"Several {kind} end the tree below '{display(base)}': {[display(leaf) for leaf in leaves]}. Choose the end of the chain with tip=...")
     return leaves[0]
 
 
 def unique_root(roots, kind, display=str):
     """Return the only root of a tree, or raise a ValueError listing them to choose a base from"""
     if len(roots) != 1:
-        raise ValueError("The file has {} root {}: {}. Choose the start of the chain with base=...".format(len(roots), kind, [display(root) for root in roots]))
+        raise ValueError(f"The file has {len(roots)} root {kind}: {[display(root) for root in roots]}. Choose the start of the chain with base=...")
     return roots[0]

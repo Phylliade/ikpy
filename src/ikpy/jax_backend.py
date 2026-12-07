@@ -1,19 +1,17 @@
-# coding= utf8
 """
 .. module:: jax_backend
 This module implements JAX-based forward and inverse kinematics.
 JAX enables automatic differentiation and JIT compilation for faster computation.
 """
 import warnings
+from functools import partial
 
 import jax
 import jax.numpy as jnp
-from functools import partial
 import numpy as np
 
 from ikpy.inverse_kinematics import resolve_optimizer_options, strictly_inside_bounds
 from ikpy.utils import jax_geometry as geom
-
 
 # Check if JAX is available
 JAX_AVAILABLE = True

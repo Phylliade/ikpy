@@ -1,4 +1,5 @@
 from xml.etree import ElementTree
+
 from graphviz import Digraph
 
 LINK_COLOR = "blue"
@@ -36,7 +37,7 @@ class URDFTree:
         self.children_links = {}
 
     def __repr__(self):
-        return "URDF Link: {};\n".format(self.name)
+        return f"URDF Link: {self.name};\n"
 
 
 def _create_robot_tree_aux(dot, root, current_link, current_robot_link):
@@ -106,9 +107,9 @@ def get_urdf_tree(urdf_path, root_element, out_image_path=None, legend=False):
     tree = ElementTree.parse(urdf_path)
     root = tree.getroot()
 
-    base_link = root.find("link[@name='{}']".format(root_element))
+    base_link = root.find(f"link[@name='{root_element}']")
     if base_link is None:
-        raise ValueError("{} not found in the URDF".format(root_element))
+        raise ValueError(f"{root_element} not found in the URDF")
     urdf_tree = URDFTree(root_element)
 
     # Initialize the rec
