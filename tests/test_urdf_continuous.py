@@ -6,7 +6,6 @@ from ikpy import chain
 from ikpy.link import URDFLink
 from ikpy.urdf import URDF
 
-
 CONTINUOUS_URDF = """<?xml version="1.0" ?>
 <robot name="continuous_robot">
   <link name="base_link"/>

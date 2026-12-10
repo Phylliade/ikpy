@@ -1,4 +1,3 @@
-# coding= utf8
 """
 Utility functions for MJCF parsing.
 Contains conversion functions for various orientation representations used in MJCF.

@@ -1,14 +1,13 @@
-# coding= utf8
 """
 .. module:: link
 This module implements the Link class.
 """
+
 import numpy as np
 import sympy
 
 # Ikpy imports
 from ikpy.utils import geometry
-from typing import Optional
 
 
 class Link:
@@ -48,7 +47,7 @@ class Link:
         self.mimic_offset = 0.0
 
     def __repr__(self):
-        return "Link name={} bounds={}".format(self.name, self.bounds)
+        return f"Link name={self.name} bounds={self.bounds}"
 
     def get_rotation_axis(self):
         """
@@ -123,13 +122,13 @@ class URDFLink(Link):
                  name: str,
                  origin_translation: np.ndarray,
                  origin_orientation: np.ndarray,
-                 rotation: Optional[np.ndarray] = None,
-                 translation: Optional[np.ndarray] = None,
+                 rotation: np.ndarray | None = None,
+                 translation: np.ndarray | None = None,
                  bounds=None,
                  angle_representation="rpy",
                  use_symbolic_matrix=True,
                  joint_type: str = "revolute",
-                 mimic_joint: Optional[str] = None,
+                 mimic_joint: str | None = None,
                  mimic_multiplier: float = 1.0,
                  mimic_offset: float = 0.0
                  ):
@@ -155,35 +154,35 @@ class URDFLink(Link):
         if joint_type in ("revolute", "continuous"):
             # A continuous joint rotates like a revolute joint, but without limits
             if not (self.has_rotation and not self.has_translation):
-                raise ValueError("Joint type is '{}' but rotation axis = {} and translation axis = {}".format(joint_type, self.has_rotation, self.has_translation))
+                raise ValueError(f"Joint type is '{joint_type}' but rotation axis = {self.has_rotation} and translation axis = {self.has_translation}")
         elif joint_type == "prismatic":
             if not (not self.has_rotation and self.has_translation):
-                raise ValueError("Joint type is 'prismatic' but rotation axis = {} and translation axis = {}".format(self.has_rotation, self.has_translation))
+                raise ValueError(f"Joint type is 'prismatic' but rotation axis = {self.has_rotation} and translation axis = {self.has_translation}")
         elif joint_type == "fixed":
             if not (not self.has_rotation and not self.has_translation):
-                raise ValueError("Joint type is 'fixed' but rotation axis = {} and translation axis = {}".format(self.has_rotation, self.has_translation))
+                raise ValueError(f"Joint type is 'fixed' but rotation axis = {self.has_rotation} and translation axis = {self.has_translation}")
 
         else:
-            raise ValueError("Unknown joint type: {}".format(joint_type))
+            raise ValueError(f"Unknown joint type: {joint_type}")
         self.joint_type = joint_type
         self.mimic_joint = mimic_joint
         self.mimic_multiplier = float(mimic_multiplier)
         self.mimic_offset = float(mimic_offset)
 
         if use_symbolic_matrix:
-            # Angle symbolique qui paramètre la rotation du joint en cours
+            # Symbolic angle parametrizing the rotation of the current joint
             theta = sympy.symbols("theta")
             mu = sympy.symbols("mu")
             self.symbolic_transformation_matrix = self._apply_geometric_transformations(theta=theta, mu=mu, symbolic=True)
 
     def __repr__(self):
-        return ("""URDF Link {} :
-    Type : {}
-    Bounds : {}
-    Origin Translation : {}
-    Origin Orientation : {}
-    Rotation : {}
-    Translation: {}""".format(self.name, self.joint_type, self.bounds, self.origin_translation, self.origin_orientation, self.rotation, self.translation))
+        return (f"""URDF Link {self.name} :
+    Type : {self.joint_type}
+    Bounds : {self.bounds}
+    Origin Translation : {self.origin_translation}
+    Origin Orientation : {self.origin_orientation}
+    Rotation : {self.rotation}
+    Translation: {self.translation}""")
 
     def get_rotation_axis(self):
         if self.rotation is not None:
@@ -231,7 +230,7 @@ class URDFLink(Link):
     def _apply_geometric_transformations(self, theta, mu, symbolic):
 
         if symbolic:
-            # Angle symbolique qui paramètre la rotation du joint en cours
+            # Symbolic angle parametrizing the rotation of the current joint
             symbolic_frame_matrix = np.eye(4)
 
             # Apply translation matrix
@@ -314,12 +313,12 @@ class DHLink(Link):
         self.alpha = alpha
         self.theta = theta
         if convention not in ("classic", "modified"):
-            raise ValueError("Unknown DH convention: {}. Expected 'classic' or 'modified'".format(convention))
+            raise ValueError(f"Unknown DH convention: {convention}. Expected 'classic' or 'modified'")
         self.convention = convention
         self.joint_type = "revolute"
 
     def __repr__(self):
-        return "DH Link name={} convention={} d={} a={} alpha={} theta={} bounds={}".format(self.name, self.convention, self.d, self.a, self.alpha, self.theta, self.bounds)
+        return f"DH Link name={self.name} convention={self.convention} d={self.d} a={self.a} alpha={self.alpha} theta={self.theta} bounds={self.bounds}"
 
     def get_link_frame_matrix(self, parameters):
         """ Computes the homogeneous transformation matrix for this link. """

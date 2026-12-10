@@ -11,7 +11,7 @@ def make_links(last_joint_type="revolute"):
     links = [OriginLink()]
     for index, joint_type in enumerate(["revolute", last_joint_type]):
         links.append(URDFLink(
-            name="joint_{}".format(index),
+            name=f"joint_{index}",
             origin_translation=[0, 0, 1],
             origin_orientation=[0, 0, 0],
             rotation=[0, 0, 1] if joint_type != "fixed" else None,

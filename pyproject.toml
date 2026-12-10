@@ -1,7 +1,72 @@
 [build-system]
-requires = [
-  "setuptools >= 40.9.0",
-  "wheel",
-]
+requires = ["setuptools >= 77"]
 build-backend = "setuptools.build_meta"
 
+[project]
+name = "ikpy"
+dynamic = ["version"]
+description = "An inverse kinematics library aiming performance and modularity"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "Pierre Manceron" }]
+requires-python = ">=3.10"
+dependencies = [
+  "numpy",
+  "scipy",
+  "sympy",
+]
+keywords = ["inverse-kinematics", "kinematics", "robotics", "urdf", "mjcf", "bvh"]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Intended Audience :: Science/Research",
+  "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Scientific/Engineering",
+  "Topic :: Scientific/Engineering :: Mathematics",
+]
+
+[project.optional-dependencies]
+plot = ["matplotlib", "graphviz"]
+jax = ["jax", "jaxlib"]
+
+[project.urls]
+Homepage = "https://github.com/Phylliade/ikpy"
+Documentation = "https://phylliade.github.io/ikpy"
+Changelog = "https://github.com/Phylliade/ikpy/releases"
+Issues = "https://github.com/Phylliade/ikpy/issues"
+DOI = "https://doi.org/10.5281/zenodo.6551105"
+
+[tool.setuptools.dynamic]
+version = { attr = "ikpy._version.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 120
+extend-exclude = ["doc", "research", "contrib", "tutorials", "resources", ".claude", ".clavis"]
+
+[tool.ruff.lint]
+select = [
+  "E",   # pycodestyle errors
+  "W",   # pycodestyle warnings
+  "F",   # pyflakes
+  "I",   # import sorting
+  "UP",  # pyupgrade
+  "B",   # flake8-bugbear
+]
+ignore = [
+  "E501",  # line length is left to the formatter of each contributor
+  "B905",  # zip() without strict=: too noisy for the kinematics loops
+  "B028",  # warnings without stacklevel: to be reviewed one by one
+]
+
+[tool.typos.files]
+extend-exclude = ["doc/_build", "resources", "research", "contrib", "*.ipynb"]

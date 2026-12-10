@@ -5,7 +5,6 @@ import pytest
 from ikpy import chain
 from ikpy.utils import geometry
 
-
 ANGLES = [(0.0, 0.0, 0.0), (0.3, -0.7, 1.9), (-2.5, 1.2, 0.4), (np.pi / 2, 0.0, -np.pi / 2)]
 
 

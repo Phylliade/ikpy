@@ -8,16 +8,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         name: "Checkout branch"
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v6
+      - name: "Lint with ruff"
+        uses: astral-sh/ruff-action@v4.1.0
         with:
-          python-version: 3.12
-      - name: "Linting test"
-        run: |
-          pip install flake8
-      - name: "Linting test"
-        run: |
-          flake8 src
+          args: "check"
+          src: "src tests scripts"
+      - name: "Check spelling with typos"
+        uses: crate-ci/typos@v1.53.0
+        with:
+          files: src tests scripts README.md doc tutorials.md
 
   test:
     name: Tests
@@ -92,3 +91,26 @@ jobs:
       # Pip doesn't support building a sdist when in PEP517 mode, so use a dedicated package for this
       - run: pip install build && python -m build --sdist --wheel
       - uses: pypa/gh-action-pypi-publish@release/v1
+
+  github-release:
+    # Zenodo archives a version as soon as its GitHub release is published, so the release is only
+    # published once the package is on PyPI: a failed upload can no longer leave a half-released version.
+    runs-on: ubuntu-latest
+    needs: [publish]
+    if: github.event_name == 'push' && startsWith(github.event.ref, 'refs/tags')
+    name: Publish the GitHub release
+    permissions:
+        contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: "Publish the draft release, or create one"
+        run: |
+          # The notes are written beforehand in a draft release (a draft does not trigger Zenodo):
+          #   gh release create vX.Y.Z --draft --title "IKPy vX.Y.Z" --notes-file notes.md
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft > /dev/null 2>&1; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "IKPy $TAG" --generate-notes --verify-tag
+          fi

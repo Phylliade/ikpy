@@ -1,4 +1,3 @@
-# coding= utf8
 """
 .. module:: geometry_utils
 This module contains helper functions used to compute 3D geometric transformations.
@@ -49,12 +48,12 @@ def rotation_matrix(phi, theta, psi):
 
 
 def symbolic_rotation_matrix(phi, theta, symbolic_psi):
-    """Retourne une matrice de rotation où psi est symbolique"""
+    """Return a rotation matrix where psi is symbolic"""
     return sympy.Matrix(rz_matrix(phi)) * sympy.Matrix(rx_matrix(theta)) * symbolic_rz_matrix(symbolic_psi)
 
 
 def rpy_matrix(roll, pitch, yaw):
-    """Return a rotation matrix described by the extrinsinc roll, pitch, yaw coordinates"""
+    """Return a rotation matrix described by the extrinsic roll, pitch, yaw coordinates"""
     return np.dot(rz_matrix(yaw), np.dot(ry_matrix(pitch), rx_matrix(roll)))
 
 
@@ -129,13 +128,13 @@ def cartesian_to_homogeneous(cartesian_matrix, matrix_type="numpy"):
     """Converts a cartesian matrix to an homogeneous matrix"""
     dimension_x, dimension_y = cartesian_matrix.shape
     # Square matrix
-    # Manage different types fo input matrixes
+    # Manage different types of input matrixes
     if matrix_type == "numpy":
         homogeneous_matrix = np.eye(dimension_x + 1)
     elif matrix_type == "sympy":
         homogeneous_matrix = sympy.eye(dimension_x + 1)
     else:
-        raise ValueError("Unknown matrix_type: {}".format(matrix_type))
+        raise ValueError(f"Unknown matrix_type: {matrix_type}")
     # Add a column filled with 0 and finishing with 1 to the cartesian matrix to transform it into an homogeneous one
     homogeneous_matrix[:-1, :-1] = cartesian_matrix
 
@@ -152,7 +151,7 @@ def cartesian_to_homogeneous_vectors(cartesian_vector, matrix_type="numpy"):
         homogeneous_vector[-1] = 1
         homogeneous_vector[:-1] = cartesian_vector
     else:
-        raise ValueError("Unknown matrix_type: {}".format(matrix_type))
+        raise ValueError(f"Unknown matrix_type: {matrix_type}")
     return homogeneous_vector
 
 
@@ -296,7 +295,7 @@ def interpolate_frames(start_frame, end_frame, n_steps):
     """
     from scipy.spatial.transform import Rotation, Slerp
     if n_steps < 2:
-        raise ValueError("n_steps must be at least 2, got {}".format(n_steps))
+        raise ValueError(f"n_steps must be at least 2, got {n_steps}")
     start_frame = np.asarray(start_frame, dtype=float)
     end_frame = np.asarray(end_frame, dtype=float)
     if start_frame.shape != (4, 4) or end_frame.shape != (4, 4):

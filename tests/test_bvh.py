@@ -6,7 +6,6 @@ from ikpy import chain
 from ikpy.bvh import BVH
 from ikpy.utils import geometry
 
-
 SIMPLE = "../resources/bvh/simple_skeleton.bvh"
 CMU = "../resources/bvh/cmu_01_01_short.bvh"
 
@@ -238,8 +237,8 @@ def test_motion_matches_reference_forward_kinematics(bvh_file, symbolic):
             positions = chain_joint_positions(my_chain, trajectory[frame_index])
             for joint in root.path_to(leaf):
                 # The last link of a joint is at the position of the joint
-                last_link = "{}_{}".format(joint.name, joint.channels[-1])
-                np.testing.assert_allclose(positions[last_link], reference[joint.name], atol=1e-10, err_msg="{} frame {}".format(joint.name, frame_index))
+                last_link = f"{joint.name}_{joint.channels[-1]}"
+                np.testing.assert_allclose(positions[last_link], reference[joint.name], atol=1e-10, err_msg=f"{joint.name} frame {frame_index}")
             np.testing.assert_allclose(positions[leaf.name + "_end_site"], reference[leaf.name + "_end_site"], atol=1e-10)
 
 

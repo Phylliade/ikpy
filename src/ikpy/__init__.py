@@ -1,6 +1,5 @@
 from ._version import __version__
 
-
 __all__ = ["__version__", "JAX_AVAILABLE"]
 
 
@@ -9,8 +8,8 @@ def _scarf_analytics():
     """Download Scarf analytics pixel in background thread."""
     try:
         import sys
-        from urllib.request import urlopen, Request
         from urllib.parse import urlencode
+        from urllib.request import Request, urlopen
 
         params = urlencode({
             "x-pxid": "fad6aecc-1efc-4d90-a734-7f629e35c85b",
@@ -35,6 +34,7 @@ except Exception:
 # Check for JAX availability
 try:
     import jax  # noqa: F401
+
     from . import jax_backend  # noqa: F401
     JAX_AVAILABLE = True
 except ImportError:

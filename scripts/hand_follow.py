@@ -1,7 +1,7 @@
 import time
+
 import numpy as np
 from poppy.creatures import PoppyTorso
-
 
 poppy = PoppyTorso(simulator='vrep')
 

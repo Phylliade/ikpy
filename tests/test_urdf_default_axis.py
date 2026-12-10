@@ -7,7 +7,7 @@ from ikpy.urdf import URDF
 
 
 def _urdf(joint_type, axis_element):
-    return """<?xml version="1.0" ?>
+    return f"""<?xml version="1.0" ?>
 <robot name="default_axis_robot">
   <link name="base_link"/>
   <link name="link1"/>
@@ -18,7 +18,7 @@ def _urdf(joint_type, axis_element):
     {axis_element}
   </joint>
 </robot>
-""".format(joint_type=joint_type, axis_element=axis_element)
+"""
 
 
 BASE_ELEMENTS = ["base_link", "joint1", "link1"]

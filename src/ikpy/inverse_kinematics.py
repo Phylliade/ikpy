@@ -1,8 +1,8 @@
-# coding= utf8
 import warnings
 
-import scipy.optimize
 import numpy as np
+import scipy.optimize
+
 from . import logs
 
 # Check for JAX availability
@@ -22,8 +22,7 @@ def _refuse_duplicate(options, keys, argument):
     clash = [key for key in keys if key in options]
     if clash:
         raise ValueError(
-            "{} and optimizer_kwargs={} both set the same option. Pass only one of them.".format(
-                argument, {key: options[key] for key in clash}))
+            f"{argument} and optimizer_kwargs={({key: options[key] for key in clash})} both set the same option. Pass only one of them.")
 
 
 def resolve_optimizer_options(optimizer, optimizer_budget=None, tol=None, optimizer_kwargs=None):
@@ -109,7 +108,7 @@ def target_error(chain, joints, target_frame, orientation_mode=None, no_position
     elif orientation_mode == "all":
         errors.append(ORIENTATION_COEFF * (fk[:3, :3] - target_frame[:3, :3]).ravel())
     elif orientation_mode is not None:
-        raise ValueError("Unknown orientation mode: {}".format(orientation_mode))
+        raise ValueError(f"Unknown orientation mode: {orientation_mode}")
     if len(errors) == 0:
         raise ValueError("Unable to compute an error against neither position or orientation")
     return np.concatenate(errors)
@@ -147,7 +146,7 @@ def sample_initial_positions(chain, n_samples, seed=None, around=None, radius=No
         The starting points, of shape (n_samples, n_links), each one inside the bounds of the links
     """
     if n_samples < 1:
-        raise ValueError("n_samples must be at least 1, got {}".format(n_samples))
+        raise ValueError(f"n_samples must be at least 1, got {n_samples}")
     if radius is not None and around is None:
         raise ValueError("radius needs a configuration to draw around")
     legacy = around is not None or radius is not None or spread is not None
@@ -187,7 +186,7 @@ def sample_initial_positions(chain, n_samples, seed=None, around=None, radius=No
                 lower, upper = -np.pi, np.pi
         samples[:, index] = rng.uniform(lower, upper, n_samples)
     if unbounded_prismatic:
-        raise ValueError("The active prismatic links {} have no bound on one side or both, so no range to draw starting points from: give them bounds, hold them in the active_links_mask, or give the starting points".format(unbounded_prismatic))
+        raise ValueError(f"The active prismatic links {unbounded_prismatic} have no bound on one side or both, so no range to draw starting points from: give them bounds, hold them in the active_links_mask, or give the starting points")
     return samples
 
 
@@ -225,7 +224,7 @@ def strictly_inside_bounds(x0, bounds, margin=1e-3):
     high = np.where(np.isfinite(upper), upper - margins, np.inf)
     outside = (x0 < lower) | (x0 > upper)
     if np.any(outside):
-        warnings.warn("The initial position is outside the bounds of the links {}: it is clipped to the bounds".format(np.flatnonzero(outside).tolist()))
+        warnings.warn(f"The initial position is outside the bounds of the links {np.flatnonzero(outside).tolist()}: it is clipped to the bounds")
     return np.clip(x0, low, high)
 
 
@@ -272,7 +271,7 @@ def inverse_kinematic_optimization(chain, target_frame, starting_nodes_angles, r
         and neither can an option a portable argument is already setting.
     """
     if optimizer not in ["least_squares", "scalar"]:
-        raise ValueError("Unknown solver: {}".format(optimizer))
+        raise ValueError(f"Unknown solver: {optimizer}")
 
     # Begin with the position
     target = target_frame[:3, -1]
@@ -328,7 +327,7 @@ def inverse_kinematic_optimization(chain, target_frame, starting_nodes_angles, r
             def get_orientation(fk):
                 return fk[:3, :3]
         else:
-            raise ValueError("Unknown orientation mode: {}".format(orientation_mode))
+            raise ValueError(f"Unknown orientation mode: {orientation_mode}")
 
         if not no_position:
             def optimize_function(x):
@@ -367,7 +366,7 @@ def inverse_kinematic_optimization(chain, target_frame, starting_nodes_angles, r
     # real_bounds = real_bounds[chain.first_active_joint:]
     real_bounds = chain.active_from_full(real_bounds)
 
-    logs.logger.info("Bounds: {}".format(real_bounds))
+    logs.logger.info(f"Bounds: {real_bounds}")
 
     if max_iter is not None:
         warnings.warn(
@@ -393,8 +392,8 @@ def inverse_kinematic_optimization(chain, target_frame, starting_nodes_angles, r
         res = scipy.optimize.least_squares(optimize_total, x0, bounds=real_bounds, **optimizer_options)
 
     if res.status != -1:
-        logs.logger.info("Inverse kinematic optimisation OK, termination status: {}".format(res.status))
+        logs.logger.info(f"Inverse kinematic optimisation OK, termination status: {res.status}")
     else:
-        logs.logger.warning("Inverse kinematic optimisation returned an error: termination status: {}".format(res.status))
+        logs.logger.warning(f"Inverse kinematic optimisation returned an error: termination status: {res.status}")
 
     return chain.active_to_full(res.x, starting_nodes_angles)

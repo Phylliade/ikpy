@@ -1,4 +1,3 @@
-# coding= utf8
 """
 This module contains the main functions used to parse MJCF (MuJoCo XML) files.
 
@@ -9,15 +8,16 @@ MJCF uses a hierarchical structure where bodies are nested inside each other.
 For more information, see: https://mujoco.readthedocs.io/en/latest/modeling.html
 """
 
-import xml.etree.ElementTree as ET
-import numpy as np
 import warnings
+import xml.etree.ElementTree as ET
+
+import numpy as np
 
 # Ikpy imports
 from ikpy import link as lib_link
-from ikpy import logs
-from ikpy import selection
+from ikpy import logs, selection
 from ikpy.utils import geometry
+
 from . import utils as mjcf_utils
 
 
@@ -406,7 +406,7 @@ def _traverse_body_tree(defaults, body_elem, compiler_settings, chain_path, base
     elif any(child_offset):
         # The chain ends in this body: go back from the anchor of its last joint to the body frame
         chain_path.append({
-            "name": "{}_frame".format(body_name),
+            "name": f"{body_name}_frame",
             "type": "fixed",
             "origin_translation": child_offset,
             "origin_orientation": [0, 0, 0],
@@ -428,7 +428,7 @@ def _mjcf_tree(worldbody):
         if name is None:
             raise ValueError("A body of the MJCF file has no name: name every body to select a chain")
         if name in bodies:
-            raise ValueError("Two bodies of the MJCF file are named '{}'".format(name))
+            raise ValueError(f"Two bodies of the MJCF file are named '{name}'")
         bodies[name] = body
         children_of[name] = [child.get("name") for child in body.findall("body")]
         if parent is not None:
@@ -443,11 +443,11 @@ def _resolve_mjcf_path(worldbody, base, tip):
     if base is None:
         base = selection.unique_root([body.get("name") for body in worldbody.findall("body")], "bodies")
     elif base not in bodies:
-        raise ValueError("Body '{}' not found in the MJCF file. Bodies: {}".format(base, list(bodies)))
+        raise ValueError(f"Body '{base}' not found in the MJCF file. Bodies: {list(bodies)}")
     if tip is None:
         tip = selection.unique_leaf(children_of, base, "bodies")
     elif tip not in bodies:
-        raise ValueError("Body '{}' not found in the MJCF file. Bodies: {}".format(tip, list(bodies)))
+        raise ValueError(f"Body '{tip}' not found in the MJCF file. Bodies: {list(bodies)}")
     return selection.path_between(parent_of, base, tip)
 
 

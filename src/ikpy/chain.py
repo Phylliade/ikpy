@@ -1,21 +1,21 @@
-# coding= utf8
 """
 .. module:: chain
 This module implements the Chain class.
 """
-import numpy as np
 import json
 import os
-from typing import List
 import warnings
 
-# IKPY imports
-from .urdf import URDF
-from .mjcf import MJCF
-from .bvh import BVH
+import numpy as np
+
 from . import inverse_kinematics as ik
 from . import link as link_lib
 from . import logs
+from .bvh import BVH
+from .mjcf import MJCF
+
+# IKPY imports
+from .urdf import URDF
 
 # Check for JAX availability
 try:
@@ -49,15 +49,15 @@ def _parse_links_mask(active_links_mask, links):
         elif isinstance(value, (int, float, np.integer, np.floating)) and np.isfinite(value):
             fixed_values[index] = float(value)
         else:
-            raise ValueError("The active_links_mask takes True for an active link or a number for a held one, got {!r} for link {} (index: {})".format(value, links[index].name, index))
+            raise ValueError(f"The active_links_mask takes True for an active link or a number for a held one, got {value!r} for link {links[index].name} (index: {index})")
     if not active.any() and not np.isnan(fixed_values).all():
-        raise ValueError("The active_links_mask {} has no active link: an active link is True, a number holds the link at that value (1 is not True)".format(list(active_links_mask)))
+        raise ValueError(f"The active_links_mask {list(active_links_mask)} has no active link: an active link is True, a number holds the link at that value (1 is not True)")
     if legacy:
-        warnings.warn("False in the active_links_mask is deprecated (links {}): give the value at which to hold the link instead, e.g. 0. With False, the value is read from the starting point of the inverse kinematics".format([links[index].name for index in legacy]), FutureWarning, stacklevel=3)
+        warnings.warn(f"False in the active_links_mask is deprecated (links {[links[index].name for index in legacy]}): give the value at which to hold the link instead, e.g. 0. With False, the value is read from the starting point of the inverse kinematics", FutureWarning, stacklevel=3)
     for index in np.flatnonzero(~np.isnan(fixed_values)):
         lower, upper = links[index].bounds
         if not lower <= fixed_values[index] <= upper:
-            warnings.warn("Link {} (index: {}) is held at {}, outside of its bounds {}".format(links[index].name, index, fixed_values[index], links[index].bounds))
+            warnings.warn(f"Link {links[index].name} (index: {index}) is held at {fixed_values[index]}, outside of its bounds {links[index].bounds}")
     return active, fixed_values
 
 
@@ -77,7 +77,7 @@ def _default_links_mask(links):
     held = np.array([link.joint_type == "fixed" or _is_unbounded_prismatic(link) for link in links], dtype=bool)
     unbounded = [link.name for link in links if _is_unbounded_prismatic(link)]
     if unbounded:
-        warnings.warn("The prismatic links {} have no bound on one side or both, so they are held at 0, clipped to their bounds: give them bounds to move them".format(unbounded), stacklevel=4)
+        warnings.warn(f"The prismatic links {unbounded} have no bound on one side or both, so they are held at 0, clipped to their bounds: give them bounds to move them", stacklevel=4)
     values = [float(np.clip(0.0, *link.bounds)) if _is_unbounded_prismatic(link) else 0.0 for link in links]
     return ~held, np.where(held, values, np.nan)
 
@@ -93,10 +93,9 @@ class Chain:
         One element per link: ``True`` for an active link, moved by the inverse kinematics, or a number for an
         inactive link, held at that value. An active prismatic link must have finite bounds. Defaults to every
         link active, except the fixed links and the prismatic links without a bound, held at 0 (clipped to their
-        bounds); the resulting
-        mask is :attr:`links_mask`, which can be edited and given back For example ``[0, 0.3, True, True, True, 0]`` moves the links 2 to 4
-        and holds the second one at 0.3. Defaults to every link active. ``False`` (an inactive link whose value is
-        read from the starting point) is deprecated: give the value instead
+        bounds); the resulting mask is :attr:`links_mask`, which can be edited and given back.
+        For example ``[0, 0.3, True, True, True, 0]`` moves the links 2 to 4 and holds the second one at 0.3.
+        ``False`` (an inactive link whose value is read from the starting point) is deprecated: give the value instead.
     name: str
         The name of the Chain
     urdf_metadata
@@ -123,7 +122,7 @@ class Chain:
         # If the active_links_mask is not given, set it to True for every link
         if active_links_mask is not None:
             if len(active_links_mask) != len(self.links):
-                raise ValueError("Your active links mask length of {} is different from the number of your links, which is {}".format(len(active_links_mask), len(self.links)))
+                raise ValueError(f"Your active links mask length of {len(active_links_mask)} is different from the number of your links, which is {len(self.links)}")
             self.active_links_mask, self.fixed_values = _parse_links_mask(active_links_mask, self.links)
         else:
             self.active_links_mask, self.fixed_values = _default_links_mask(self.links)
@@ -132,12 +131,12 @@ class Chain:
         # without overriding: it can also be a genuine joint, e.g. in a chain without a tip link. As for mimic
         # joints below, the default mask stays silent, and a fixed last link is already reported by the next check.
         if active_links_mask is not None and self.active_links_mask[-1] and self.links[-1].joint_type != "fixed":
-            warnings.warn("The last link {} (index: {}) is set as active in the active_links_mask. The last link is usually the end effector, which is not meant to be active: check that this is intended".format(self.links[-1].name, len(self.links) - 1))
+            warnings.warn(f"The last link {self.links[-1].name} (index: {len(self.links) - 1}) is set as active in the active_links_mask. The last link is usually the end effector, which is not meant to be active: check that this is intended")
 
         # Check that none of the active links are fixed
         for link_index, (link_active, link) in enumerate(zip(self.active_links_mask, self.links)):
             if link.joint_type == "fixed" and link_active:
-                warnings.warn("Link {} (index: {}) is of type 'fixed' but set as active in the active_links_mask. In practice, this fixed link doesn't provide any transformation so is as it were inactive".format(link.name, link_index))
+                warnings.warn(f"Link {link.name} (index: {link_index}) is of type 'fixed' but set as active in the active_links_mask. In practice, this fixed link doesn't provide any transformation so is as it were inactive")
 
         # Mimic joints are dependent: a mimicking joint is not a degree of freedom of the robot, its value is
         # derived from its master joint (see _resolve_mimic_dependencies). So it is never active, i.e. never an
@@ -147,10 +146,10 @@ class Chain:
         for index in [dependency[0] for dependency in self.mimic_dependencies] + orphan_mimics:
             if self.active_links_mask[index]:
                 if active_links_mask is not None:
-                    warnings.warn("Link {} (index: {}) mimics joint {} but is set as active in the active_links_mask: a mimicking joint is never active, its value is derived from its master joint. Overriding and setting to False".format(self.links[index].name, index, self.links[index].mimic_joint))
+                    warnings.warn(f"Link {self.links[index].name} (index: {index}) mimics joint {self.links[index].mimic_joint} but is set as active in the active_links_mask: a mimicking joint is never active, its value is derived from its master joint. Overriding and setting to False")
                 self.active_links_mask[index] = False
             elif not np.isnan(self.fixed_values[index]):
-                warnings.warn("Link {} (index: {}) mimics joint {} but is held at {} in the active_links_mask: a mimicking joint takes the value derived from its master joint. Ignoring the given value".format(self.links[index].name, index, self.links[index].mimic_joint, self.fixed_values[index]))
+                warnings.warn(f"Link {self.links[index].name} (index: {index}) mimics joint {self.links[index].mimic_joint} but is held at {self.fixed_values[index]} in the active_links_mask: a mimicking joint takes the value derived from its master joint. Ignoring the given value")
                 self.fixed_values[index] = np.nan
         self._tighten_mimic_master_bounds()
 
@@ -159,7 +158,7 @@ class Chain:
         # range to draw starting points from. Checked after the bounds of the mimic masters are tightened.
         unbounded = [link.name for link, active in zip(self.links, self.active_links_mask) if active and _is_unbounded_prismatic(link)]
         if unbounded:
-            raise ValueError("The prismatic links {} are active without a bound on one side or both: give them bounds, or hold them in the active_links_mask with a number, e.g. 0".format(unbounded))
+            raise ValueError(f"The prismatic links {unbounded} are active without a bound on one side or both: give them bounds, or hold them in the active_links_mask with a number, e.g. 0")
 
     def _resolve_mimic_dependencies(self):
         """Resolve the mimic relations of the chain's links
@@ -190,9 +189,9 @@ class Chain:
             if master_name is None:
                 continue
             if master_name == link.name:
-                raise ValueError("Joint {} mimics itself".format(link.name))
+                raise ValueError(f"Joint {link.name} mimics itself")
             if master_name not in index_by_name:
-                warnings.warn("Joint {} mimics joint {}, which is not part of this chain: its value cannot be derived, it is kept inactive and takes the value given in the joints vector".format(link.name, master_name))
+                warnings.warn(f"Joint {link.name} mimics joint {master_name}, which is not part of this chain: its value cannot be derived, it is kept inactive and takes the value given in the joints vector")
                 orphans.append(index)
                 continue
             relations[index] = (index_by_name[master_name], link.mimic_multiplier, link.mimic_offset)
@@ -210,7 +209,7 @@ class Chain:
                     del pending[index]
                     progressed = True
             if not progressed:
-                raise ValueError("Circular mimic relation between joints: {}".format([self.links[index].name for index in pending]))
+                raise ValueError(f"Circular mimic relation between joints: {[self.links[index].name for index in pending]}")
         return ordered, orphans
 
     def _tighten_mimic_master_bounds(self):
@@ -233,10 +232,10 @@ class Chain:
             master = self.links[master_index]
             new_bounds = (max(master.bounds[0], lower), min(master.bounds[1], upper))
             if new_bounds[0] > new_bounds[1]:
-                warnings.warn("The limits of joint {} and of joint {}, which mimics it, cannot both be satisfied: the limits of {} are ignored".format(master.name, self.links[index].name, self.links[index].name))
+                warnings.warn(f"The limits of joint {master.name} and of joint {self.links[index].name}, which mimics it, cannot both be satisfied: the limits of {self.links[index].name} are ignored")
                 continue
             if new_bounds != tuple(master.bounds):
-                logs.logger.info("Bounds of joint {} narrowed to {} by the limits of joint {}, which mimics it".format(master.name, new_bounds, self.links[index].name))
+                logs.logger.info(f"Bounds of joint {master.name} narrowed to {new_bounds} by the limits of joint {self.links[index].name}, which mimics it")
                 master.bounds = new_bounds
 
     def _derive_mimic_joints(self, joints):
@@ -246,7 +245,7 @@ class Chain:
         return joints
 
     def __repr__(self):
-        return "Kinematic chain name={} links={} active_links={}".format(self.name, [link.name for link in self.links], self.active_links_mask)
+        return f"Kinematic chain name={self.name} links={[link.name for link in self.links]} active_links={self.active_links_mask}"
 
     def __len__(self):
         return len(self.links)
@@ -274,7 +273,7 @@ class Chain:
 
         return self._jax_cache
 
-    def forward_kinematics(self, joints: List, full_kinematics=False, backend: str = "numpy"):
+    def forward_kinematics(self, joints: list, full_kinematics=False, backend: str = "numpy"):
         """Returns the transformation matrix of the forward kinematics
 
         Parameters
@@ -295,7 +294,7 @@ class Chain:
             The transformation matrix
         """
         if len(self.links) != len(joints):
-            raise ValueError("Your joints vector length is {} but you have {} links".format(len(joints), len(self.links)))
+            raise ValueError(f"Your joints vector length is {len(joints)} but you have {len(self.links)} links")
 
         # Use JAX backend if requested
         if backend == "jax":
@@ -310,7 +309,7 @@ class Chain:
         if full_kinematics:
             frame_matrixes = []
 
-        for index, (link, joint_parameters) in enumerate(zip(self.links, joints)):
+        for link, joint_parameters in zip(self.links, joints):
             # Compute iteratively the position
             # NB : Use asarray to avoid old sympy problems
             # FIXME: The casting to array is a loss of time
@@ -341,7 +340,7 @@ class Chain:
             elif orientation_mode == "all":
                 frame_target[:3, :3] = target_orientation
             else:
-                raise ValueError("Unknown orientation mode: {}".format(orientation_mode))
+                raise ValueError(f"Unknown orientation mode: {orientation_mode}")
 
         # Compute target
         if target_position is None:
@@ -431,24 +430,24 @@ class Chain:
                 values = raw
             else:
                 if any(_is_bool(value) and value for value in raw.flat):
-                    raise ValueError("{} takes a number for an active link and False for a held one, not True".format(name))
+                    raise ValueError(f"{name} takes a number for an active link and False for a held one, not True")
                 given_false = np.vectorize(_is_bool, otypes=[bool])(raw)
                 try:
                     values = np.where(given_false, 0.0, raw).astype(float)
                 except (TypeError, ValueError):
-                    raise ValueError("{} must contain numbers, or False for the held links, got {!r}".format(name, starts))
+                    raise ValueError(f"{name} must contain numbers, or False for the held links, got {starts!r}") from None
         if values.ndim not in (1, 2) or values.shape[-1] != n_links:
-            raise ValueError("{} must be a configuration of shape (n_links,), an int, a dict, or an array of starting points of shape (n_starts, n_links); got an array of shape {} for {} links".format(name, np.shape(values), n_links))
+            raise ValueError(f"{name} must be a configuration of shape (n_links,), an int, a dict, or an array of starting points of shape (n_starts, n_links); got an array of shape {np.shape(values)} for {n_links} links")
         false_on_active = given_false[..., self.active_links_mask]
         if false_on_active.any():
             names = [link.name for link, active in zip(self.links, self.active_links_mask) if active]
-            raise ValueError("{} gives False for the active links {}: they need a starting value".format(name, sorted({names[index] for index in np.argwhere(false_on_active)[:, -1]})))
+            raise ValueError(f"{name} gives False for the active links {sorted({names[index] for index in np.argwhere(false_on_active)[:, -1]})}: they need a starting value")
         held = ~np.isnan(self.fixed_values)
         if held.any():
             given_number = ~given_false[..., held]
             if given_number.any():
                 held_names = [link.name for link, is_held in zip(self.links, held) if is_held]
-                warnings.warn("{} gives numbers for the held links {}: they take the values of the active_links_mask, give False for them".format(name, sorted({held_names[index] for index in np.argwhere(given_number)[:, -1]})), stacklevel=4)
+                warnings.warn(f"{name} gives numbers for the held links {sorted({held_names[index] for index in np.argwhere(given_number)[:, -1]})}: they take the values of the active_links_mask, give False for them", stacklevel=4)
             values[..., held] = self.fixed_values[held]
         return values
 
@@ -475,14 +474,14 @@ class Chain:
             spec = dict(initial_position)
             unknown = set(spec) - {"points", "n", "seed", "around", "radius"}
             if unknown:
-                raise ValueError("Unknown keys in initial_position: {}. Expected points, n, seed".format(sorted(unknown)))
+                raise ValueError(f"Unknown keys in initial_position: {sorted(unknown)}. Expected points, n, seed")
             points = spec.pop("points", None)
             if points is None or len(points) == 0:
                 points = np.zeros((0, len(self.links)))
             else:
                 points = self._parse_starts(points, name="initial_position['points']")
                 if points.ndim != 2:
-                    raise ValueError("initial_position['points'] must be an array of shape (n_points, n_links), got {} for {} links".format(points.shape, len(self.links)))
+                    raise ValueError(f"initial_position['points'] must be an array of shape (n_points, n_links), got {points.shape} for {len(self.links)} links")
             n_samples = spec.pop("n", 0)
             sampled = self.sample_initial_positions(n_samples, **spec) if n_samples > 0 else np.zeros((0, len(self.links)))
             starts = np.concatenate([points, sampled])
@@ -768,7 +767,7 @@ class Chain:
         -------
 
         """
-        with open(json_file, "r") as fd:
+        with open(json_file) as fd:
             chain_config = json.load(fd)
 
         # The path where is stored the URDF file
@@ -849,7 +848,7 @@ class Chain:
             }
 
         if os.path.exists(self._json_path) and not force:
-            raise OSError("File {} exists".format(self._json_path))
+            raise OSError(f"File {self._json_path} exists")
 
         # And create the json file
         with open(self._json_path, "w") as fd:

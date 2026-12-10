@@ -1,4 +1,3 @@
-# coding= utf8
 """
 .. module:: jax_geometry
 This module contains JAX-based helper functions for 3D geometric transformations.
