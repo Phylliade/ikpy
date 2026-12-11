@@ -184,7 +184,7 @@ def _euler_rotation_matrix(angles, sequence):
     rotations = {'x': rx, 'y': ry, 'z': rz}
 
     if len(sequence) != 3 or any(axis not in "xyzXYZ" for axis in sequence):
-        raise ValueError("Invalid Euler sequence '{}': expected three letters among x, y, z, X, Y and Z".format(sequence))
+        raise ValueError(f"Invalid Euler sequence '{sequence}': expected three letters among x, y, z, X, Y and Z")
 
     R = np.eye(3)
     for angle, axis in zip(angles, sequence):
