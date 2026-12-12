@@ -228,7 +228,30 @@ def strictly_inside_bounds(x0, bounds, margin=1e-3):
     return np.clip(x0, low, high)
 
 
-def inverse_kinematic_optimization(chain, target_frame, starting_nodes_angles, regularization_parameter=None, max_iter=None, orientation_mode=None, no_position=False, optimizer="least_squares", optimizer_budget=None, tol=None, optimizer_kwargs=None):
+def take_joint_motion_weight(kwargs, stacklevel=3):
+    """Replace the deprecated `regularization_parameter` of the keyword arguments by `joint_motion_weight`, in place
+
+    Called by every entry point of the inverse kinematics, so the deprecation warning points at the caller and is
+    raised once per call, not once per step of a trajectory or per starting point.
+    """
+    if "regularization_parameter" not in kwargs:
+        return kwargs
+    regularization_parameter = kwargs.pop("regularization_parameter")
+    if regularization_parameter is None:
+        return kwargs
+    if kwargs.get("joint_motion_weight") is not None:
+        raise ValueError("Give joint_motion_weight only: regularization_parameter is its deprecated name")
+    warnings.warn(
+        "regularization_parameter is deprecated and will be removed in a future version: use joint_motion_weight, "
+        "which is the same coefficient. Since IKPy 4.8 it enters the cost squared (||error||^2 + "
+        "joint_motion_weight^2 * ||x - x0||^2), so a value tuned for an earlier version may need to be retuned.",
+        DeprecationWarning,
+        stacklevel=stacklevel)
+    kwargs["joint_motion_weight"] = regularization_parameter
+    return kwargs
+
+
+def inverse_kinematic_optimization(chain, target_frame, starting_nodes_angles, regularization_parameter=None, max_iter=None, orientation_mode=None, no_position=False, optimizer="least_squares", optimizer_budget=None, tol=None, optimizer_kwargs=None, joint_motion_weight=None):
     """
     Computes the inverse kinematic on the specified target
 
@@ -241,8 +264,7 @@ def inverse_kinematic_optimization(chain, target_frame, starting_nodes_angles, r
     starting_nodes_angles: numpy.array
         The initial pose of your chain.
     regularization_parameter: float
-        The coefficient of the regularization. The optimizer then minimizes
-        ||error||^2 + regularization_parameter^2 * ||x - x0||^2, with x0 the active joints of the starting pose.
+        Deprecated name of `joint_motion_weight`.
     max_iter: int
         Deprecated and ignored: it never named a real stopping criterion. Use `optimizer_budget`.
     orientation_mode: str
@@ -270,6 +292,13 @@ def inverse_kinematic_optimization(chain, target_frame, starting_nodes_angles, r
         :func:`scipy.optimize.minimize` for "scalar". Prefer `optimizer_budget` and `tol` when
         they cover your need. The bounds are derived from the chain, so they cannot be set here,
         and neither can an option a portable argument is already setting.
+    joint_motion_weight: float
+        Optional : how much moving the active joints away from the starting pose costs, against the error on the
+        target. The optimizer then minimizes ||error||^2 + joint_motion_weight^2 * ||x - x0||^2, with x0 the
+        active joints of `starting_nodes_angles`: among the configurations that reach the target (a redundant
+        chain has many), it prefers the one closest to the starting pose, and when the target is out of reach or
+        near a singularity, it trades a little accuracy for a smaller motion. The position error is in meters,
+        so with a weight w, moving the joints by 1 rad costs as much as missing the target by w meters.
     """
     if optimizer not in ["least_squares", "scalar"]:
         raise ValueError(f"Unknown solver: {optimizer}")
@@ -354,13 +383,15 @@ def inverse_kinematic_optimization(chain, target_frame, starting_nodes_angles, r
     if starting_nodes_angles is None:
         raise ValueError("starting_nodes_angles must be specified")
 
-    # If a regularization is selected
-    if regularization_parameter is not None:
+    joint_motion_weight = take_joint_motion_weight({"regularization_parameter": regularization_parameter, "joint_motion_weight": joint_motion_weight})["joint_motion_weight"]
+
+    # If the motion of the joints is weighted
+    if joint_motion_weight is not None:
         starting_active_angles = chain.active_from_full(starting_nodes_angles)
 
         # Separate residuals: adding the penalty to each component of the error would bias the solution
         def optimize_total(x):
-            return np.concatenate([optimize_function(x), regularization_parameter * (x - starting_active_angles)])
+            return np.concatenate([optimize_function(x), joint_motion_weight * (x - starting_active_angles)])
     else:
         optimize_total = optimize_function
 

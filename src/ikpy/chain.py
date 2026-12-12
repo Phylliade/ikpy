@@ -377,6 +377,7 @@ class Chain:
         list:
             The list of the positions of each joint according to the target. Note : Inactive joints are in the list.
         """
+        ik.take_joint_motion_weight(kwargs)
         frame_target, no_position = self._target_frame(target_position, target_orientation, orientation_mode)
         return self.inverse_kinematics_frame(target=frame_target, orientation_mode=orientation_mode, no_position=no_position, backend=backend, **kwargs)
 
@@ -521,7 +522,8 @@ class Chain:
             unreachable target still gives its best approximations
         backend: str
             The computational backend to use: "numpy" (default) or "jax"
-        kwargs: See :meth:`inverse_kinematics_frame`
+        kwargs: See :meth:`inverse_kinematics_frame`. `joint_motion_weight` is refused with several starting
+            points
 
         Returns
         -------
@@ -532,7 +534,11 @@ class Chain:
         target = np.array(target)
         if target.shape != (4, 4):
             raise ValueError("Your target must be a 4x4 transformation matrix")
+        ik.take_joint_motion_weight(kwargs)
         starts = np.atleast_2d(self._resolve_initial_position(initial_position))
+        if len(starts) > 1 and kwargs.get("joint_motion_weight") is not None:
+            raise ValueError("joint_motion_weight pulls the solution towards its single starting point: it cannot be "
+                             "combined with several starting points, which would each pull towards themselves")
         orientation_mode = kwargs.get("orientation_mode")
         no_position = kwargs.get("no_position", False)
 
@@ -575,6 +581,7 @@ class Chain:
             The computational backend to use: "numpy" (default) or "jax"
         kwargs: See :meth:`inverse_kinematics_trajectory_frame`
         """
+        ik.take_joint_motion_weight(kwargs)
         if target_positions is None and target_orientations is None:
             raise ValueError("Give target_positions, target_orientations or both")
         n_steps = len(target_positions) if target_positions is not None else len(target_orientations)
@@ -610,8 +617,10 @@ class Chain:
             solutions the trajectory then follows
         backend: str
             The computational backend to use: "numpy" (default) or "jax"
-        kwargs: See :meth:`inverse_kinematics_frame`. `regularization_parameter` pulls every step towards the
-            previous solution, for smoother joint motion at the price of accuracy.
+        kwargs: See :meth:`inverse_kinematics_frame`. `joint_motion_weight` pulls every step towards the
+            previous solution, which keeps the solver on the same branch of solutions where a starting point
+            alone does not (an orientation out of reach, a singularity), at the price of some accuracy. The
+            first step is pulled towards `initial_position`, unless it runs the multi-start.
 
         Returns
         -------
@@ -625,10 +634,17 @@ class Chain:
             raise ValueError("targets must be an array of 4x4 transformation matrices, of shape (n_steps, 4, 4)")
         if len(targets) == 0:
             return np.zeros((0, len(self.links)))
+        ik.take_joint_motion_weight(kwargs)
+        # Resolved once, so the points drawn for a multi-start are the ones solved
+        starts = self._resolve_initial_position(initial_position)
+        first_kwargs = dict(kwargs)
+        if starts.ndim == 2 and len(starts) > 1:
+            # The multi-start of the first step has no single point to pull towards: it picks the branch freely
+            first_kwargs.pop("joint_motion_weight", None)
         trajectory = np.zeros((len(targets), len(self.links)))
-        previous = initial_position
+        previous = self._as_mirror(starts)
         for step, target in enumerate(targets):
-            trajectory[step] = self.inverse_kinematics_frame(target, initial_position=previous, backend=backend, **kwargs)
+            trajectory[step] = self.inverse_kinematics_frame(target, initial_position=previous, backend=backend, **(first_kwargs if step == 0 else kwargs))
             previous = self._as_mirror(trajectory[step])
         return trajectory
 
@@ -671,6 +687,7 @@ class Chain:
         list:
             The list of the positions of each joint according to the target. Note : Inactive joints are in the list.
         """
+        ik.take_joint_motion_weight(kwargs)
         # Checks on input
         target = np.array(target)
         if target.shape != (4, 4):

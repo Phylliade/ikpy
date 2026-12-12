@@ -80,13 +80,19 @@ Everything else goes through ``optimizer_kwargs``, forwarded as-is to the SciPy 
 The bounds are derived from the limits of the links, so they cannot be set there, and neither can an option
 that ``optimizer_budget`` or ``tol`` already sets.
 
-``regularization_parameter`` adds a term that pulls the solution towards the starting point, for smoother
-motions at the price of some accuracy.
+``joint_motion_weight`` makes moving the joints away from the starting point cost, against the error on the
+target: the optimizer minimizes ``||error||^2 + joint_motion_weight^2 * ||x - x0||^2``. Among the
+configurations that reach the target, it prefers the one closest to the starting point; when the target is out
+of reach or near a singularity, it trades a little accuracy for a smaller motion. With a weight ``w``, moving
+the joints by 1 rad costs as much as missing the target by ``w`` meters. It needs a single starting point, so
+it is refused with the multi-start below.
 
 .. note::
 
    ``max_iter`` was ignored for several versions and is deprecated since IKPy 4.1: use
    ``optimizer_budget``. On the JAX backend, ``scipy_max_nfev`` is deprecated in the same way.
+   ``regularization_parameter`` is the deprecated name of ``joint_motion_weight`` since IKPy 4.8. From IKPy
+   3.3 to 4.7, it biased the solution instead of pulling it towards the starting point.
 
 Starting points and multi-start
 -------------------------------
@@ -150,7 +156,9 @@ from the previous solution, so the joint motion stays continuous:
 :meth:`~ikpy.chain.Chain.inverse_kinematics_trajectory` takes arrays of positions and orientations instead of
 frames. Any list of frames works, such as the waypoints of a path planner. An int or a dict as
 ``initial_position`` runs the multi-start on the first step, which picks the branch of solutions the
-trajectory then follows, and ``regularization_parameter`` smooths the joint motion.
+trajectory then follows, and ``joint_motion_weight`` pulls every step towards the previous one, which keeps the
+motion on one branch of solutions where the starting point alone does not. The first step is pulled towards
+``initial_position``, unless it runs the multi-start.
 
 The JAX backend
 ---------------
@@ -182,7 +190,7 @@ Select it with ``backend="jax"``, on ``forward_kinematics`` and on every inverse
        use_analytical_jacobian=True,  # False for finite differences
    )
 
-Options meant for the NumPy optimizer (such as ``optimizer="scalar"`` or ``regularization_parameter``) are
+Options meant for the NumPy optimizer (such as ``optimizer="scalar"`` or ``joint_motion_weight``) are
 ignored by the JAX backend, with a warning.
 
 The functions of a chain are compiled when the JAX backend is first used (from one to a few seconds);

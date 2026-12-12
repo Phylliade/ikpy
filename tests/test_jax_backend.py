@@ -551,8 +551,8 @@ class TestPortableOptimizerArguments:
 
     def test_numpy_only_arguments_no_longer_pass_unnoticed(self, simple_chain):
         """They used to be dropped in silence, which is how max_iter went unnoticed for years"""
-        with pytest.warns(UserWarning, match="regularization_parameter"):
-            self._solve(simple_chain, regularization_parameter=0.1)
+        with pytest.warns(UserWarning, match="joint_motion_weight"):
+            self._solve(simple_chain, joint_motion_weight=0.1)
 
 
 class TestDHLinks:
