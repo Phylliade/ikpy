@@ -120,7 +120,7 @@ for joints in trajectory:   # one row per frame
     robot.move_to(joints)
 ```
 
-`inverse_kinematics_trajectory` takes arrays of positions and orientations instead of frames. Any list of frames works, so waypoints computed by a path planner (to go around an obstacle, for example) are solved the same way. `regularization_parameter` pulls each step towards the previous one for smoother joint motion, at the price of some accuracy. An int or a dict as `initial_position` runs the multi-start on the first step, which picks the branch of solutions the trajectory then follows. A frame out of reach gets the closest configuration; check each step with the residual the solver minimizes:
+`inverse_kinematics_trajectory` takes arrays of positions and orientations instead of frames. Any list of frames works, so waypoints computed by a path planner (to go around an obstacle, for example) are solved the same way. `joint_motion_weight` pulls each step towards the previous one, which keeps the motion on the same branch of solutions where the starting point alone does not, at the price of some accuracy. An int or a dict as `initial_position` runs the multi-start on the first step, which picks the branch of solutions the trajectory then follows. A frame out of reach gets the closest configuration; check each step with the residual the solver minimizes:
 
 ```python
 from ikpy.inverse_kinematics import target_error

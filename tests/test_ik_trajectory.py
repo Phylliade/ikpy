@@ -65,13 +65,13 @@ def test_full_frame_trajectory_between_two_reachable_poses(ergo):
         np.testing.assert_allclose(ergo.forward_kinematics(joints)[:3, 3], frame[:3, 3], atol=2e-2)
 
 
-def test_regularization_smooths_the_joint_motion(ergo):
+def test_joint_motion_weight_smooths_the_joint_motion(ergo):
     """Along a full-frame trajectory that is not exactly reachable, the local solver may jump between branches of
     solutions; pulling each step towards the previous one trades a little accuracy for a continuous motion"""
     start_joints, _, start, end = _two_poses(ergo)
     frames = geometry.interpolate_frames(start, end, 15)
     plain = ergo.inverse_kinematics_trajectory_frame(frames, initial_position=start_joints, orientation_mode="all")
-    smooth = ergo.inverse_kinematics_trajectory_frame(frames, initial_position=start_joints, orientation_mode="all", regularization_parameter=0.1)
+    smooth = ergo.inverse_kinematics_trajectory_frame(frames, initial_position=start_joints, orientation_mode="all", joint_motion_weight=0.1)
     jumps_plain = np.abs(np.diff(plain, axis=0)).max()
     jumps_smooth = np.abs(np.diff(smooth, axis=0)).max()
     assert jumps_smooth < 0.1 < jumps_plain
