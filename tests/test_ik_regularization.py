@@ -1,5 +1,6 @@
 import numpy as np
 import pytest
+
 from ikpy.chain import Chain
 from ikpy.link import OriginLink, URDFLink
 
