@@ -895,3 +895,45 @@ class TestMJCFJointAnchor:
     def test_no_extra_link_without_anchor(self, tmp_path):
         my_chain = self._chain(tmp_path, '<joint name="j1" axis="0 0 1"/>', '<joint name="j2" axis="1 0 0"/>')
         assert [link.name for link in my_chain.links] == ["Base link", "base", "j1", "j2"]
+
+
+
+class TestMJCFJointRef:
+    """MuJoCo moves a joint by its value minus ref: at the value ref, the body has the pose given in the file."""
+
+    def _chain(self, tmp_path, arm_joints):
+        mjcf_file = tmp_path / "ref.xml"
+        mjcf_file.write_text(ANCHOR_MJCF.format(arm_joints=arm_joints, tip_joints=""))
+        return chain.Chain.from_mjcf_file(mjcf_file, base="base", tip="tip", symbolic=False)
+
+    @pytest.mark.parametrize("value", [0, 0.8, -2.1])
+    def test_hinge_ref(self, tmp_path, value):
+        my_chain = self._chain(tmp_path, '<joint name="j" axis="0 1 1" pos="0.1 0.05 -0.02" ref="0.5"/>')
+        expected = (_mujoco_body_frame([0.1, -0.05, 0.3], [0.5, -0.3, 1.2], [([0.1, 0.05, -0.02], _hinge([0, 1, 1], value - 0.5))])
+                    @ _mujoco_body_frame([0.02, 0.2, 0.1], [0.1, 0.2, 0.3], []))
+        np.testing.assert_allclose(my_chain.forward_kinematics([0, 0, value, 0]), expected, atol=1e-12)
+
+    @pytest.mark.parametrize("value", [0, 0.15, -0.3])
+    def test_slide_ref(self, tmp_path, value):
+        my_chain = self._chain(tmp_path, '<joint name="j" type="slide" axis="1 1 0" ref="0.2" range="-1 1"/>')
+        expected = (_mujoco_body_frame([0.1, -0.05, 0.3], [0.5, -0.3, 1.2], [([0, 0, 0], _slide([1, 1, 0], value - 0.2))])
+                    @ _mujoco_body_frame([0.02, 0.2, 0.1], [0.1, 0.2, 0.3], []))
+        np.testing.assert_allclose(my_chain.forward_kinematics([0, 0, value, 0]), expected, atol=1e-12)
+
+    def test_hinge_ref_in_degrees(self, tmp_path):
+        mjcf_file = tmp_path / "ref_degree.xml"
+        mjcf_file.write_text("""
+<mujoco model="ref_degree">
+  <worldbody>
+    <body name="base">
+      <body name="arm" pos="0 0 0.3">
+        <joint name="j" axis="0 0 1" ref="90"/>
+        <body name="tip" pos="1 0 0"/>
+      </body>
+    </body>
+  </worldbody>
+</mujoco>
+""")
+        my_chain = chain.Chain.from_mjcf_file(mjcf_file, base="base", tip="tip", symbolic=False)
+        np.testing.assert_allclose(my_chain.forward_kinematics([0, 0, np.pi / 2, 0])[:3, 3], [1, 0, 0.3], atol=1e-12)
+        np.testing.assert_allclose(my_chain.forward_kinematics([0, 0, 0, 0])[:3, 3], [0, -1, 0.3], atol=1e-12)
