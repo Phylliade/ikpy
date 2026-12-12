@@ -241,7 +241,8 @@ def inverse_kinematic_optimization(chain, target_frame, starting_nodes_angles, r
     starting_nodes_angles: numpy.array
         The initial pose of your chain.
     regularization_parameter: float
-        The coefficient of the regularization.
+        The coefficient of the regularization. The optimizer then minimizes
+        ||error||^2 + regularization_parameter^2 * ||x - x0||^2, with x0 the active joints of the starting pose.
     max_iter: int
         Deprecated and ignored: it never named a real stopping criterion. Use `optimizer_budget`.
     orientation_mode: str
@@ -355,9 +356,11 @@ def inverse_kinematic_optimization(chain, target_frame, starting_nodes_angles, r
 
     # If a regularization is selected
     if regularization_parameter is not None:
+        starting_active_angles = chain.active_from_full(starting_nodes_angles)
+
+        # Separate residuals: adding the penalty to each component of the error would bias the solution
         def optimize_total(x):
-            regularization = np.linalg.norm(x - chain.active_from_full(starting_nodes_angles))
-            return optimize_function(x) + regularization_parameter * regularization
+            return np.concatenate([optimize_function(x), regularization_parameter * (x - starting_active_angles)])
     else:
         optimize_total = optimize_function
 
