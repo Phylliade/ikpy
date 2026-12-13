@@ -13,7 +13,8 @@ The transformation of a joint is ``T(position) . R1 . R2 . R3`` where ``position
 the value of its position channels when it has some, and each ``Ri`` is the rotation of one of its rotation
 channels, applied in the order of the file. IKPy represents this with one link per channel: the first link of a
 joint carries the offset, each rotation channel is a revolute link about its axis, and each position channel is
-a prismatic link along its axis whose value is the displacement from the offset. A chain with all its joint
+a prismatic link along its axis whose value is the displacement from the offset. The position links of a joint
+come before its rotation links, even when the file lists its position channels last. A chain with all its joint
 values at zero is therefore the rest pose of the skeleton, and the resulting chain follows the exact semantics
 of the file, whatever the rotation order of the joints.
 
@@ -328,14 +329,16 @@ def _chain_links(skeleton, base, tip, tip_offset, scale, legacy=None):
         if len(joint.channels) == 0:
             specs.append((joint.name, origin, None, "fixed", None, 0.0))
             continue
-        for k, channel in enumerate(joint.channels):
+        # The translation of a joint comes before its rotations, whatever the order of its channels
+        channels = sorted(enumerate(joint.channels), key=lambda item: item[1].endswith("rotation"))
+        for k, (channel_offset, channel) in enumerate(channels):
             axis = _AXES[channel[0]]
             if channel.endswith("rotation"):
                 joint_type, rest_value = "revolute", 0.0
             else:
                 # Position channels are absolute: they replace the offset
                 joint_type, rest_value = "prismatic", joint.offset["XYZ".index(channel[0])]
-            specs.append((f"{joint.name}_{channel}", origin if k == 0 else np.zeros(3), axis, joint_type, joint.channel_index + k, rest_value))
+            specs.append((f"{joint.name}_{channel}", origin if k == 0 else np.zeros(3), axis, joint_type, joint.channel_index + channel_offset, rest_value))
 
     last_joint = path[-1]
     if tip_offset is not None:
