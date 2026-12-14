@@ -264,6 +264,31 @@ def test_position_channels_replace_the_offset(tmp_path):
         np.testing.assert_allclose(modified.forward_kinematics(modified_motion[frame_index]), original.forward_kinematics(original_motion[frame_index]), atol=1e-12)
 
 
+def test_position_channels_after_rotation_channels(tmp_path):
+    """The translation of a joint comes before its rotations, even when its position channels are listed last"""
+    content = open(SIMPLE).read()
+    content = content.replace("CHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation Yrotation",
+                              "CHANNELS 6 Zrotation Xrotation Yrotation Xposition Yposition Zposition", 1)
+    lines = content.splitlines()
+    for i in range(-3, 0):
+        values = lines[i].split()
+        lines[i] = " ".join(values[3:6] + values[:3] + values[6:])
+    bvh_file = tmp_path / "rotation_first.bvh"
+    bvh_file.write_text("\n".join(lines) + "\n")
+
+    skeleton = BVH.parse_bvh(str(bvh_file))
+    assert skeleton.roots[0].channels == ["Zrotation", "Xrotation", "Yrotation", "Xposition", "Yposition", "Zposition"]
+    original = chain.Chain.from_bvh_file(SIMPLE, base="Hips", tip="LeftForeArm", symbolic=False)
+    modified = chain.Chain.from_bvh_file(str(bvh_file), base="Hips", tip="LeftForeArm", symbolic=False)
+    original_motion, _ = BVH.get_bvh_motion(SIMPLE, base="Hips", tip="LeftForeArm")
+    modified_motion, _ = BVH.get_bvh_motion(str(bvh_file), base="Hips", tip="LeftForeArm")
+    for frame_index in range(3):
+        reference = reference_joint_positions(skeleton, frame_index)
+        positions = chain_joint_positions(modified, modified_motion[frame_index])
+        np.testing.assert_allclose(positions["LeftForeArm_end_site"], reference["LeftForeArm_end_site"], atol=1e-10)
+        np.testing.assert_allclose(modified.forward_kinematics(modified_motion[frame_index]), original.forward_kinematics(original_motion[frame_index]), atol=1e-12)
+
+
 def test_inverse_kinematics_on_a_capture():
     """IK on the left arm of the CMU skeleton, with the root locked: reaches the pose of a frame"""
     my_chain = chain.Chain.from_bvh_file(CMU, base="Hips", tip="LeftHand", symbolic=False, scale=0.0254)
