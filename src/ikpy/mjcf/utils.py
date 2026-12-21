@@ -49,6 +49,9 @@ def rotation_matrix_to_rpy(R):
 
     Uses the convention: R = Rz(yaw) * Ry(pitch) * Rx(roll)
 
+    Detect gimbal lock from cos(pitch), preserving small tilts near the poles.
+    Recover roll after removing yaw to avoid dividing two near-zero entries.
+
     Parameters
     ----------
     R: numpy.array
@@ -60,7 +63,8 @@ def rotation_matrix_to_rpy(R):
         [roll, pitch, yaw] in radians
     """
     # Handle gimbal lock cases
-    if abs(R[2, 0]) >= 1 - 1e-10:
+    cos_pitch = np.hypot(R[0, 0], R[1, 0])
+    if cos_pitch <= 4 * np.finfo(float).eps:
         # Gimbal lock
         yaw = 0
         if R[2, 0] < 0:
@@ -70,9 +74,13 @@ def rotation_matrix_to_rpy(R):
             pitch = -np.pi / 2
             roll = np.arctan2(-R[0, 1], -R[0, 2])
     else:
-        pitch = np.arcsin(-R[2, 0])
-        roll = np.arctan2(R[2, 1], R[2, 2])
+        pitch = np.arctan2(-R[2, 0], cos_pitch)
         yaw = np.arctan2(R[1, 0], R[0, 0])
+        cos_yaw, sin_yaw = np.cos(yaw), np.sin(yaw)
+        roll = np.arctan2(
+            sin_yaw * R[0, 2] - cos_yaw * R[1, 2],
+            cos_yaw * R[1, 1] - sin_yaw * R[0, 1],
+        )
 
     return [roll, pitch, yaw]
 
