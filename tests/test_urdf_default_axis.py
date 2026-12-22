@@ -21,7 +21,7 @@ def _urdf(joint_type, axis_element):
 """
 
 
-BASE_ELEMENTS = ["base_link", "joint1", "link1"]
+SELECTION = {"base": "base_link", "tip": "link1"}
 
 
 def _write_urdf(tmp_path, content):
@@ -32,7 +32,7 @@ def _write_urdf(tmp_path, content):
 
 def _single_link(tmp_path, content):
     links = URDF.get_urdf_parameters(
-        _write_urdf(tmp_path, content), base_elements=BASE_ELEMENTS)
+        _write_urdf(tmp_path, content), **SELECTION)
     assert len(links) == 1
     return links[0]
 
@@ -79,12 +79,12 @@ def test_fk_matches_explicit_x_axis(tmp_path):
     for joint_type in ("revolute", "prismatic"):
         implicit = chain.Chain.from_urdf_file(
             _write_urdf(tmp_path, _urdf(joint_type, "")),
-            base_elements=BASE_ELEMENTS,
-            last_link_vector=[0.5, 0, 0])
+            **SELECTION,
+            tip_offset=[0.5, 0, 0])
         explicit = chain.Chain.from_urdf_file(
             _write_urdf(tmp_path, _urdf(joint_type, '<axis xyz="1 0 0"/>')),
-            base_elements=BASE_ELEMENTS,
-            last_link_vector=[0.5, 0, 0])
+            **SELECTION,
+            tip_offset=[0.5, 0, 0])
 
         joints = [0] * len(implicit.links)
         joints[1] = 0.6

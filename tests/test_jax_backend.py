@@ -19,11 +19,9 @@ def simple_chain():
     """Create a simple chain for testing"""
     return chain.Chain.from_urdf_file(
         "../resources/poppy_torso/poppy_torso.URDF",
-        base_elements=[
-            "base", "abs_z", "spine", "bust_y", "bust_motors", "bust_x",
-            "chest", "r_shoulder_y"
-        ],
-        last_link_vector=[0, 0.18, 0],
+        base="base",
+        tip="r_elbow_y",
+        tip_offset=[0, 0.18, 0],
         active_links_mask=[
             False, False, False, False, True, True, True, True, False
         ]
@@ -171,11 +169,9 @@ class TestAOTCompilation:
         # Create chain with precompile=False
         lazy_chain = chain_module.Chain.from_urdf_file(
             "../resources/poppy_torso/poppy_torso.URDF",
-            base_elements=[
-                "base", "abs_z", "spine", "bust_y", "bust_motors", "bust_x",
-                "chest", "r_shoulder_y"
-            ],
-            last_link_vector=[0, 0.18, 0],
+            base="base",
+            tip="r_elbow_y",
+            tip_offset=[0, 0.18, 0],
             active_links_mask=[
                 False, False, False, False, True, True, True, True, False
             ],
@@ -277,9 +273,10 @@ class TestTrajectoryTracking:
 
         return chain.Chain.from_urdf_file(
             urdf_path,
-            base_elements=config["elements"],
+            base="base",
+            tip="left_gripper",
+            tip_offset=config["last_link_vector"],
             active_links_mask=config["active_links_mask"],
-            last_link_vector=config["last_link_vector"],
             name=config["name"]
         )
 
@@ -573,7 +570,7 @@ class TestMimicJoints:
     def mimic_chain(self, tmp_path):
         path = tmp_path / "mimic.urdf"
         path.write_text(MIMIC_URDF)
-        return chain.Chain.from_urdf_file(str(path), symbolic=False)
+        return chain.Chain.from_urdf_file(str(path))
 
     def test_jax_fk_derives_the_mimic_joint(self, mimic_chain):
         # The value stored for the mimicking joint (here: 99) is ignored by both backends:

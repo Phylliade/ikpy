@@ -1,3 +1,5 @@
+import shutil
+
 import matplotlib.pyplot as plt
 import numpy as np
 import pytest
@@ -12,21 +14,17 @@ def test_chain():
 
     torso_right_arm = chain.Chain.from_urdf_file(
         "../resources/poppy_torso/poppy_torso.URDF",
-        base_elements=[
-            "base", "abs_z", "spine", "bust_y", "bust_motors", "bust_x",
-            "chest", "r_shoulder_y"
-        ],
-        last_link_vector=[0, 0.18, 0],
+        base="base",
+        tip="r_elbow_y",
+        tip_offset=[0, 0.18, 0],
         active_links_mask=[
             False, False, False, False, True, True, True, True, True
         ])
     torso_left_arm = chain.Chain.from_urdf_file(
         "../resources/poppy_torso/poppy_torso.URDF",
-        base_elements=[
-            "base", "abs_z", "spine", "bust_y", "bust_motors", "bust_x",
-            "chest", "l_shoulder_y"
-        ],
-        last_link_vector=[0, 0.18, 0],
+        base="base",
+        tip="l_elbow_y",
+        tip_offset=[0, 0.18, 0],
         active_links_mask=[
             False, False, False, False, True, True, True, True, True
         ])
@@ -84,10 +82,13 @@ def test_ik_optimization(torso_right_arm):
         torso_right_arm.forward_kinematics(ik)[:3, 3], target, decimal=3)
 
 
-def test_chain_serialization(torso_right_arm):
-
+def test_chain_serialization(torso_right_arm, tmp_path):
+    # Save next to a copy of the URDF, not in the resources, which keep their JSON files of format v1
+    shutil.copy(torso_right_arm._urdf_metadata["urdf_file"], tmp_path / "poppy_torso.URDF")
+    torso_right_arm._urdf_metadata["urdf_file"] = str(tmp_path / "poppy_torso.URDF")
     chain_json_path = torso_right_arm.to_json_file(force=True)
-    chain.Chain.from_json_file(chain_json_path)
+    loaded = chain.Chain.from_json_file(chain_json_path)
+    assert [link.name for link in loaded.links] == [link.name for link in torso_right_arm.links]
 
 
 def _target_error(chain, ik, target):

@@ -86,10 +86,9 @@ def test_near_pole_rotation_jax(angles):
     np.testing.assert_allclose(chain.forward_kinematics([0, 0, 0], backend="jax"), expected, atol=1e-5, rtol=0)
 
 
-@pytest.mark.parametrize("symbolic", [False, True])
 @pytest.mark.parametrize("orientation", ["quat", "euler", "xyaxes", "axisangle"])
 @pytest.mark.parametrize("angles", NEAR_POLE_ANGLES)
-def test_mjcf_near_pole_body(tmp_path, angles, orientation, symbolic):
+def test_mjcf_near_pole_body(tmp_path, angles, orientation):
     """A body tilted close to the vertical keeps its orientation, and its child its position."""
     rotation = Rotation.from_euler("xyz", angles)
     matrix = rotation.as_matrix()
@@ -115,7 +114,7 @@ def test_mjcf_near_pole_body(tmp_path, angles, orientation, symbolic):
         </mujoco>""",
         encoding="utf-8",
     )
-    chain = Chain.from_mjcf_file(str(model_file), base="base", tip="tool", symbolic=symbolic)
+    chain = Chain.from_mjcf_file(str(model_file), base="base", tip="tool")
     expected = np.eye(4)
     expected[:3, :3] = matrix
     expected[:3, 3] = np.array([1, 2, 3]) + matrix @ np.array([0.7, 0.2, -0.1])

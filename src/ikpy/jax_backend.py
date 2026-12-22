@@ -11,6 +11,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from ikpy.inverse_kinematics import resolve_optimizer_options, strictly_inside_bounds
+from ikpy.link import Joint
 
 # Check if JAX is available
 JAX_AVAILABLE = True
@@ -36,6 +37,11 @@ def extract_chain_parameters(chain):
     # the joints mimicking it): the joint at dep_indices[i] takes the value
     # dep_multipliers[i] * joints[dep_masters[i]] + dep_offsets[i]
     mimic_dependencies = chain.mimic_dependencies
+
+    others = [link.name for link in chain.links if not isinstance(link, Joint)]
+    if others:
+        raise ValueError(f"The JAX backend only knows the ikpy.link.Joint links (URDFLink, DHLink, OriginLink...): "
+                         f"{others} are not. Build them as a Joint, or use the numpy backend")
 
     return {
         'coefficients': jnp.array(chain._coefficients()),

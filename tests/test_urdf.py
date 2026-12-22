@@ -14,11 +14,9 @@ def test_urdf_chain(resources_path, interactive):
     """Test that we can open chain from a URDF file"""
     chain1 = chain.Chain.from_urdf_file(
         os.path.join(resources_path, "poppy_torso/poppy_torso.URDF"),
-        base_elements=[
-            "base", "abs_z", "spine", "bust_y", "bust_motors", "bust_x",
-            "chest", "r_shoulder_y"
-        ],
-        last_link_vector=[0, 0.18, 0],
+        base="base",
+        tip="r_elbow_y",
+        tip_offset=[0, 0.18, 0],
         active_links_mask=[
             False, False, False, False, True, True, True, True, True
         ])
@@ -34,15 +32,10 @@ def test_urdf_chain(resources_path, interactive):
 
 def test_urdf_parser(poppy_torso_urdf):
     """Test the correctness of a URDF parser"""
-    base_elements = [
-        "base", "abs_z", "spine", "bust_y", "bust_motors", "bust_x",
-        "chest", "r_shoulder_y"
-    ]
-    last_link_vector = [0, 0.18, 0]
+    links = URDF.get_urdf_parameters(poppy_torso_urdf, base="base", tip="r_elbow_y", tip_offset=[0, 0.18, 0])
 
-    links = URDF.get_urdf_parameters(poppy_torso_urdf, base_elements=base_elements, last_link_vector=last_link_vector)
-
-    assert len(links) == len(base_elements)
+    # The 7 joints from base to r_elbow_y, and the tip offset
+    assert [link.name for link in links] == ["abs_z", "bust_y", "bust_x", "r_shoulder_y", "r_shoulder_x", "r_arm_z", "r_elbow_y", "last_joint"]
 
 
 def test_plot_urdf_tree(baxter_urdf):
@@ -78,9 +71,9 @@ def test_prismatic_joints(prismatic_robot_urdf):
     """Test prismatic joints"""
     chain1 = chain.Chain.from_urdf_file(
         prismatic_robot_urdf,
-        base_elements=[
-            "baseLink", "joint_baseLink_childA", "childA"],
-        last_link_vector=[0, 1, 0])
+        base="baseLink",
+        tip="childA",
+        tip_offset=[0, 1, 0])
 
     initial_kinematics = [0.15] * len(chain1)
     fk = chain1.forward_kinematics(initial_kinematics)

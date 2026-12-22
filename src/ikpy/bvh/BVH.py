@@ -290,40 +290,13 @@ def _resolve_path(skeleton, base, tip):
     return path
 
 
-def _resolve_legacy_path(skeleton, base_elements):
-    """The deprecated selection: waypoints, then the first child of each joint down to a leaf"""
-    if base_elements is None or len(base_elements) == 0:
-        path = [skeleton.roots[0]]
-        stop_at_last = False
-    else:
-        base_elements = list(base_elements)
-        start = skeleton.find(base_elements[0])
-        if start is None:
-            raise ValueError(f"Joint '{base_elements[0]}' not found in the BVH file. Available joints: {[joint.name for joint in skeleton.iter_joints()]}")
-        path = [start]
-        for name in base_elements[1:]:
-            target = path[-1].find(name)
-            if target is None or target is path[-1]:
-                raise ValueError(f"Joint '{name}' is not a descendant of joint '{path[-1].name}' in the BVH file")
-            path.extend(path[-1].path_to(target)[1:])
-        stop_at_last = len(base_elements) > 1
-
-    if not stop_at_last:
-        # Follow the first child down to a leaf
-        while not path[-1].is_leaf:
-            path.append(path[-1].children[0])
-
-    logs.logger.debug(f"BVH chain: {[joint.name for joint in path]}")
-    return path
-
-
-def _chain_links(skeleton, base, tip, tip_offset, scale, legacy=None):
+def _chain_links(skeleton, base, tip, tip_offset, scale):
     """Describe the links of a chain: a list of (name, origin_translation, axis, joint_type, channel_index, rest_value)
 
     rest_value is the value of the channel in the rest pose: the offset component for a position channel, 0 otherwise
     """
     specs = []
-    path = _resolve_legacy_path(skeleton, legacy[0]) if legacy is not None else _resolve_path(skeleton, base, tip)
+    path = _resolve_path(skeleton, base, tip)
     for joint in path:
         origin = joint.offset * scale
         if len(joint.channels) == 0:
@@ -348,7 +321,7 @@ def _chain_links(skeleton, base, tip, tip_offset, scale, legacy=None):
     return specs
 
 
-def get_bvh_parameters(bvh_file, base=None, tip=None, tip_offset=None, symbolic=True, scale=1.0, base_elements=None, last_link_vector=None):
+def get_bvh_parameters(bvh_file, base=None, tip=None, tip_offset=None, symbolic=True, scale=1.0):
     """Return the links of the chain described by a BVH file
 
     Parameters
@@ -364,15 +337,10 @@ def get_bvh_parameters(bvh_file, base=None, tip=None, tip_offset=None, symbolic=
         Optional: the translation of the tip of the chain, in the frame of its last joint. Defaults to the
         ``End Site`` of the last joint when it has one.
     symbolic: bool
-        Use symbolic matrices
+        Ignored since IKPy 5.0: the kinematics are always precomputed, without sympy
     scale: float
         A factor applied to all the lengths of the file (offsets, end sites and position channels), to convert
         them to meters: BVH files do not specify their unit, and are often in centimeters or inches.
-    base_elements: list[str]
-        Deprecated, use base and tip. Waypoints of the chain; after the last one the first child of each joint
-        is followed down to a leaf, unless two or more names are given.
-    last_link_vector: numpy.array
-        Deprecated, use tip_offset.
 
     Returns
     -------
@@ -382,10 +350,9 @@ def get_bvh_parameters(bvh_file, base=None, tip=None, tip_offset=None, symbolic=
         Rotation channels are revolute links (angles in radians), position channels are prismatic links whose
         value is the displacement from the offset of the joint: all-zero joint values give the rest pose.
     """
-    base, tip, tip_offset, legacy = selection.resolve_selection(base, tip, tip_offset, base_elements, last_link_vector)
     skeleton = parse_bvh(bvh_file)
     links = []
-    for name, origin, axis, joint_type, _, _ in _chain_links(skeleton, base, tip, tip_offset, scale, legacy):
+    for name, origin, axis, joint_type, _, _ in _chain_links(skeleton, base, tip, tip_offset, scale):
         links.append(lib_link.URDFLink(
             name=name,
             origin_translation=origin,
@@ -398,7 +365,7 @@ def get_bvh_parameters(bvh_file, base=None, tip=None, tip_offset=None, symbolic=
     return links
 
 
-def get_bvh_motion(bvh_file, base=None, tip=None, tip_offset=None, scale=1.0, base_elements=None, last_link_vector=None):
+def get_bvh_motion(bvh_file, base=None, tip=None, tip_offset=None, scale=1.0):
     """Return the motion of a BVH file as joint values of the chain built with the same parameters
 
     Parameters
@@ -407,8 +374,6 @@ def get_bvh_motion(bvh_file, base=None, tip=None, tip_offset=None, scale=1.0, ba
         The path of the BVH file
     base, tip, tip_offset, scale:
         The same arguments as the ones given to :func:`get_bvh_parameters` or :meth:`ikpy.chain.Chain.from_bvh_file`
-    base_elements, last_link_vector:
-        Deprecated, see :func:`get_bvh_parameters`
 
     Returns
     -------
@@ -419,9 +384,8 @@ def get_bvh_motion(bvh_file, base=None, tip=None, tip_offset=None, scale=1.0, ba
     frame_time: float
         The duration of a frame, in seconds
     """
-    base, tip, tip_offset, legacy = selection.resolve_selection(base, tip, tip_offset, base_elements, last_link_vector)
     skeleton = parse_bvh(bvh_file)
-    specs = _chain_links(skeleton, base, tip, tip_offset, scale, legacy)
+    specs = _chain_links(skeleton, base, tip, tip_offset, scale)
     # One leading column for the origin link of the chain
     trajectory = np.zeros((skeleton.n_frames, len(specs) + 1))
     for column, (_, _, _, joint_type, channel_index, rest_value) in enumerate(specs, start=1):

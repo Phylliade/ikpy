@@ -50,9 +50,10 @@ def profile_single_ik():
 
     baxter_chain = chain.Chain.from_urdf_file(
         urdf_path,
-        base_elements=config["elements"],
+        base="base",
+        tip="left_gripper",
+        tip_offset=config["last_link_vector"],
         active_links_mask=config["active_links_mask"],
-        last_link_vector=config["last_link_vector"],
         name=config["name"]
     )
 
@@ -437,11 +438,9 @@ def profile_simple_chain():
     urdf_path = os.path.join(os.path.dirname(__file__), "../resources/poppy_torso/poppy_torso.URDF")
     simple_chain = chain.Chain.from_urdf_file(
         urdf_path,
-        base_elements=[
-            "base", "abs_z", "spine", "bust_y", "bust_motors", "bust_x",
-            "chest", "r_shoulder_y"
-        ],
-        last_link_vector=[0, 0.18, 0],
+base="base",
+        tip="r_elbow_y",
+        tip_offset=[0, 0.18, 0],
         active_links_mask=[
             False, False, False, False, True, True, True, True, False
         ]
@@ -792,11 +791,9 @@ def investigate_scipy_iterations():
     urdf_path = os.path.join(os.path.dirname(__file__), "../resources/poppy_torso/poppy_torso.URDF")
     simple_chain = chain.Chain.from_urdf_file(
         urdf_path,
-        base_elements=[
-            "base", "abs_z", "spine", "bust_y", "bust_motors", "bust_x",
-            "chest", "r_shoulder_y"
-        ],
-        last_link_vector=[0, 0.18, 0],
+base="base",
+        tip="r_elbow_y",
+        tip_offset=[0, 0.18, 0],
         active_links_mask=[
             False, False, False, False, True, True, True, True, False
         ]
@@ -988,11 +985,9 @@ def test_analytical_jacobian_option():
     urdf_path = os.path.join(os.path.dirname(__file__), "../resources/poppy_torso/poppy_torso.URDF")
     simple_chain = chain.Chain.from_urdf_file(
         urdf_path,
-        base_elements=[
-            "base", "abs_z", "spine", "bust_y", "bust_motors", "bust_x",
-            "chest", "r_shoulder_y"
-        ],
-        last_link_vector=[0, 0.18, 0],
+base="base",
+        tip="r_elbow_y",
+        tip_offset=[0, 0.18, 0],
         active_links_mask=[
             False, False, False, False, True, True, True, True, False
         ]
@@ -1068,8 +1063,9 @@ def test_scipy_options():
     urdf_path = os.path.join(os.path.dirname(__file__), "../resources/poppy_torso/poppy_torso.URDF")
     poppy = chain.Chain.from_urdf_file(
         urdf_path,
-        base_elements=["base", "abs_z", "spine", "bust_y", "bust_motors", "bust_x", "chest", "r_shoulder_y"],
-        last_link_vector=[0, 0.18, 0],
+        base="base",
+        tip="r_elbow_y",
+        tip_offset=[0, 0.18, 0],
         active_links_mask=[False, False, False, False, True, True, True, True, False]
     )
 
@@ -1184,8 +1180,9 @@ def test_new_scipy_params():
     urdf_path = os.path.join(os.path.dirname(__file__), "../resources/poppy_torso/poppy_torso.URDF")
     poppy = chain.Chain.from_urdf_file(
         urdf_path,
-        base_elements=["base", "abs_z", "spine", "bust_y", "bust_motors", "bust_x", "chest", "r_shoulder_y"],
-        last_link_vector=[0, 0.18, 0],
+        base="base",
+        tip="r_elbow_y",
+        tip_offset=[0, 0.18, 0],
         active_links_mask=[False, False, False, False, True, True, True, True, False]
     )
 

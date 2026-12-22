@@ -27,7 +27,7 @@ CONTINUOUS_URDF = """<?xml version="1.0" ?>
 </robot>
 """
 
-BASE_ELEMENTS = ["base_link", "joint1", "link1", "joint2", "link2"]
+SELECTION = {"base": "base_link", "tip": "link2"}
 
 
 def _write_urdf(tmp_path, content=CONTINUOUS_URDF):
@@ -39,7 +39,7 @@ def _write_urdf(tmp_path, content=CONTINUOUS_URDF):
 def test_continuous_joint_is_parsed(tmp_path):
     """A continuous joint must be parsed instead of raising 'Unknown joint type'"""
     links = URDF.get_urdf_parameters(
-        _write_urdf(tmp_path), base_elements=BASE_ELEMENTS)
+        _write_urdf(tmp_path), **SELECTION)
 
     continuous = [link for link in links if link.name == "joint1"]
     assert len(continuous) == 1
@@ -56,7 +56,7 @@ def test_continuous_joint_ignores_limit_element(tmp_path):
         '<axis xyz="0 0 1"/>',
         '<axis xyz="0 0 1"/><limit lower="-0.1" upper="0.1"/>')
     links = URDF.get_urdf_parameters(
-        _write_urdf(tmp_path, content), base_elements=BASE_ELEMENTS)
+        _write_urdf(tmp_path, content), **SELECTION)
 
     by_name = {link.name: link for link in links}
     assert by_name["joint1"].bounds == (-np.inf, np.inf)
@@ -101,12 +101,12 @@ def test_continuous_chain_forward_kinematics(tmp_path):
     chain written with only revolute joints"""
     continuous_chain = chain.Chain.from_urdf_file(
         _write_urdf(tmp_path),
-        base_elements=BASE_ELEMENTS,
-        last_link_vector=[0.5, 0, 0])
+        **SELECTION,
+        tip_offset=[0.5, 0, 0])
     revolute_chain = chain.Chain.from_urdf_file(
         _write_urdf(tmp_path, CONTINUOUS_URDF.replace("continuous", "revolute")),
-        base_elements=BASE_ELEMENTS,
-        last_link_vector=[0.5, 0, 0])
+        **SELECTION,
+        tip_offset=[0.5, 0, 0])
 
     joints = [0, 2.5, 0.4, 0]
     joints = joints + [0] * (len(continuous_chain.links) - len(joints))
@@ -119,8 +119,8 @@ def test_continuous_chain_inverse_kinematics(tmp_path):
     """IK round-trip on a chain with a continuous joint"""
     continuous_chain = chain.Chain.from_urdf_file(
         _write_urdf(tmp_path),
-        base_elements=BASE_ELEMENTS,
-        last_link_vector=[0.5, 0, 0])
+        **SELECTION,
+        tip_offset=[0.5, 0, 0])
 
     initial = [0] * len(continuous_chain.links)
     initial[1] = 0.7
@@ -136,4 +136,4 @@ def test_unknown_joint_type_still_raises(tmp_path):
     content = CONTINUOUS_URDF.replace("continuous", "spherical")
     with pytest.raises(ValueError, match="Unknown joint type"):
         URDF.get_urdf_parameters(
-            _write_urdf(tmp_path, content), base_elements=BASE_ELEMENTS)
+            _write_urdf(tmp_path, content), **SELECTION)

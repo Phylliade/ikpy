@@ -14,106 +14,6 @@ from ikpy import link as lib_link
 from ikpy import logs, selection
 
 
-def _find_next_joint(root, current_link, next_joint_name):
-    """
-    Find the next joint in the URDF tree
-
-    Parameters
-    ----------
-    root
-    current_link: xml.etree.ElementTree
-        The current URDF link
-    next_joint_name: str
-        Optional : The name of the next joint. If not provided, find it automatically as the first child of the link.
-
-    Returns
-    -------
-    has_next: bool
-        True if the next joint has been found. Otherwise, the next joint will be None
-    next_joint: Optional[Element]
-        The next joint
-    """
-    # Find the joint attached to the link
-    has_next = False
-    next_joint = None
-    search_by_name = (next_joint_name is not None)
-    current_link_name = None
-
-    if not search_by_name:
-        # If no next joint is provided, find it automatically
-        current_link_name = current_link.attrib["name"]
-
-    # FIXME: Use a filter expression directly in the findall statement, instead of filtering by hand
-    for joint in root.findall("joint"):
-        # Only use joints and links defined at the root.
-        # There may be other joints and links elsewhere, but they are just metadata
-        if joint is not None:
-            # Iterate through all joints to find the good one
-            if search_by_name:
-                # Find the joint given its name
-                if joint.attrib["name"] == next_joint_name:
-                    has_next = True
-                    next_joint = joint
-                    break
-
-            else:
-                # Find the first joint whose parent is the current_link
-                # FIXME: We are not sending a warning when we have two children for the same link
-                # Even if this is not possible, we should ensure something coherent
-                if joint.find("parent").attrib["link"] == current_link_name:
-                    has_next = True
-                    next_joint = joint
-                    break
-
-    if search_by_name and not has_next:
-        available = [j.attrib["name"] for j in root.findall("joint")]
-        raise ValueError(f"Error: joint '{next_joint_name}' given but not found in the URDF. Available joints: {available}")
-
-    return has_next, next_joint
-
-
-def _find_next_link(root, current_joint, next_link_name):
-    """
-    Find the next link in the URDF tree
-
-    Parameters
-    ----------
-    root
-    current_joint: xml.etree.ElementTree
-        The current URDF joint
-    next_link_name: str
-        Optional : The name of the next link. If not provided, find it automatically as the first child of the joint.
-
-    Returns
-    -------
-    has_next: bool
-        True if the next link has been found. Otherwise, the next link will be None
-    next_link: Optional[Element]
-        The next link
-    """
-    has_next = False
-    next_link = None
-
-    given_next_link = (next_link_name is not None)
-
-    # If no next link, find it automatically
-    if next_link_name is None:
-        # If the name of the next link is not provided, find it
-        next_link_name = current_joint.find("child").attrib["link"]
-
-    # FIXME: Directly find the link using a regex and a filter
-    for urdf_link in root.findall("link"):
-        if urdf_link.attrib["name"] == next_link_name:
-            next_link = urdf_link
-            has_next = True
-
-    if given_next_link and not has_next:
-        available = [lk.attrib["name"] for lk in root.findall("link")]
-        raise ValueError(f"Error: link '{next_link_name}' given but not found in the URDF. Available links: {available}. If your robot has no 'base_link', pass the name of its root link with base_elements=[...]")
-
-    return has_next, next_link
-
-
 def _find_parent_link(root, joint_name):
     """Find the first link which is the parent of the given joint"""
     try:
@@ -129,7 +29,7 @@ def _find_parent_link(root, joint_name):
 def get_chain_from_joints(urdf_file, joints):
     """
     Return a complete URDF chain (e.g. links + joints) from a list of joints.
-    This function is notafbly used by PyPot, which considers only joints, but needs to create the chain in order to use them as the `base_elements` of the `get_urdf_parameters`
+    This function is notafbly used by PyPot, which considers only joints, but needs the links between them
 
     Parameters
     ----------
@@ -260,52 +160,66 @@ def _resolve_urdf_chain(root, base, tip):
     return chain_joints
 
 
-def _legacy_urdf_chain(root, base_elements, base_element_type):
-    """The deprecated traversal: follow the given names, then the first child of each element down to a leaf"""
-    base_elements = list(base_elements)
-    if base_elements == []:
-        raise ValueError("base_elements can't be the empty list []")
+def _v1_base_and_tip(urdf_file, elements):
+    """Translate the selection of a chain saved in the format v1 of our JSON files into base and tip
 
-    joints = []
-    links = []
-    has_next = True
-    current_joint = None
-    current_link = None
+    The format v1 stores ``elements``: an ordered list of names, alternately links and joints and starting with a
+    link (``["base_link"]`` when it is empty), completed by following the first child of each element down to a
+    leaf: the first joint, in the order of the file, whose parent is the current link, and the child link of the
+    current joint. Only the joints make the chain: a link given by name is just where the search for an unnamed
+    next joint starts (some files of IKPy name a link of the wrong side there, without consequence). The joints
+    found this way follow each other in the tree, so they are the chain from the first link to the last joint.
 
-    # Initialize the tree traversal
-    if base_element_type == "link":
-        # The first element is a link, so its (virtual) parent should be a joint
-        node_type = "joint"
-    elif base_element_type == "joint":
-        # The same as before, but swap link and joint
-        node_type = "link"
-    else:
-        raise ValueError(f"Unknown type: {base_element_type}")
+    Returns
+    -------
+    base, tip: dict
+        ``{"name": ..., "type": "link" | "joint"}``, as accepted by :func:`get_urdf_parameters`
+    """
+    if elements is None:
+        elements = ["base_link"]
+    elements = list(elements)
+    if elements == []:
+        raise ValueError("The elements of a v1 chain can't be the empty list []")
 
-    # Recursive traversal of the structure of the chain
-    while has_next:
-        if len(base_elements) != 0:
-            next_element = base_elements.pop(0)
+    root = _parse_urdf(urdf_file)
+    links, joints, parent_of, children_of = _urdf_tree(root)
+    first_link = elements.pop(0)
+    if first_link not in links:
+        raise ValueError(f"Error: link '{first_link}' given but not found in the URDF. Available links: {list(links)}")
+
+    # The walk of the former parser: alternately find the next joint below the current link, and the next link
+    current_link = first_link
+    chain_joints = []
+    while True:
+        # Next joint
+        given = elements.pop(0) if elements else None
+        if given is None:
+            children = children_of.get(("link", current_link), [])
+            if not children:
+                break
+            current_joint = children[0][1]
+        elif given not in joints:
+            raise ValueError(f"Error: joint '{given}' given but not found in the URDF. Available joints: {list(joints)}")
         else:
-            next_element = None
+            current_joint = given
+        chain_joints.append(current_joint)
+        # Next link
+        given = elements.pop(0) if elements else None
+        if given is None:
+            current_link = joints[current_joint].find("child").attrib["link"]
+            if current_link not in links:
+                break
+        elif given not in links:
+            raise ValueError(f"Error: link '{given}' given but not found in the URDF. Available links: {list(links)}")
+        else:
+            current_link = given
 
-        if node_type == "link":
-            # Current element is a link, find child joint
-            (has_next, current_joint) = _find_next_joint(root, current_link, next_element)
-            node_type = "joint"
-            if has_next:
-                joints.append(current_joint)
-                logs.logger.debug("Next element: joint {}".format(current_joint.attrib["name"]))
-
-        elif node_type == "joint":
-            # Current element is a joint, find child link
-            (has_next, current_link) = _find_next_link(root, current_joint, next_element)
-            node_type = "link"
-            if has_next:
-                links.append(current_link)
-                logs.logger.debug("Next element: link {}".format(current_link.attrib["name"]))
-
-    return joints
+    base = {"name": first_link, "type": "link"}
+    tip = {"name": chain_joints[-1], "type": "joint"} if chain_joints else base
+    path_joints = [name for kind, name in selection.path_between(parent_of, ("link", first_link), (tip["type"], tip["name"]), lambda node: node[1]) if kind == "joint"] if chain_joints else []
+    if path_joints != chain_joints:
+        raise ValueError(f"The joints of the v1 chain {chain_joints} do not follow each other in the tree of {urdf_file}")
+    return base, tip
 
 
 def _joint_to_link(joint, symbolic):
@@ -411,7 +325,7 @@ def _joint_to_link(joint, symbolic):
     )
 
 
-def get_urdf_parameters(urdf_file, base=None, tip=None, tip_offset=None, symbolic=True, base_elements=None, last_link_vector=None, base_element_type=None):
+def get_urdf_parameters(urdf_file, base=None, tip=None, tip_offset=None, symbolic=True):
     """
     Returns translated parameters from the given URDF file.
     Parse the URDF joints into IKPY links, throw away the URDF links.
@@ -432,29 +346,14 @@ def get_urdf_parameters(urdf_file, base=None, tip=None, tip_offset=None, symboli
         Optional : a translation added at the end of the chain, in the frame of its last joint, as a fixed
         link named ``last_joint``
     symbolic: bool
-        Use symbolic matrix computations
-    base_elements: list of strings
-        Deprecated, use base and tip. An ordered list of link and joint names to follow; when the list is
-        exhausted, the parser follows the first child of each element down to a leaf.
-    last_link_vector: numpy.array
-        Deprecated, use tip_offset.
-    base_element_type: str
-        Deprecated. The type of the first element in ``base_elements``, "link" or "joint".
+        Ignored since IKPy 5.0: the kinematics are always precomputed, without sympy
 
     Returns
     -------
     list[ikpy.link.URDFLink]
     """
-    base, tip, tip_offset, legacy = selection.resolve_selection(base, tip, tip_offset, base_elements, last_link_vector, base_element_type)
     root = _parse_urdf(urdf_file)
-
-    if legacy is not None:
-        legacy_elements, legacy_type = legacy
-        if legacy_elements is None:
-            legacy_elements = ["base_link"]
-        joints = _legacy_urdf_chain(root, legacy_elements, legacy_type)
-    else:
-        joints = _resolve_urdf_chain(root, base, tip)
+    joints = _resolve_urdf_chain(root, base, tip)
 
     parameters = [_joint_to_link(joint, symbolic) for joint in joints]
 

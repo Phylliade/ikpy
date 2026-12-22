@@ -5,7 +5,7 @@ import pytest
 from scipy.spatial.transform import Rotation
 
 from ikpy.chain import Chain
-from ikpy.link import DHLink, Joint, OriginLink, URDFLink
+from ikpy.link import DHLink, Joint, Link, OriginLink, URDFLink
 from ikpy.utils import geometry
 
 
@@ -149,3 +149,25 @@ def test_ik_with_exact_jacobian_reaches_the_target(orientation_mode):
     np.testing.assert_allclose(reached[:3, 3], goal[:3, 3], atol=1e-8)
     if orientation_mode == "all":
         np.testing.assert_allclose(reached[:3, :3], goal[:3, :3], atol=1e-8)
+
+
+class _CustomLink(Link):
+    """A link of its own representation: a rotation about z then a translation along x"""
+
+    def __init__(self, name, length):
+        Link.__init__(self, name=name, length=length, bounds=(-3, 3))
+        self.joint_type = "revolute"
+
+    def get_link_frame_matrix(self, theta):
+        frame = _homogeneous(rotation=geometry.rz_matrix(theta))
+        return frame @ _homogeneous([self.length, 0, 0])
+
+
+def test_custom_links_still_work_with_numpy():
+    chain = Chain([OriginLink(), _CustomLink("a", 1.0), _CustomLink("b", 0.8), URDFLink("tip", [0, 0, 0], joint_type="fixed")],
+                  active_links_mask=[0, True, True, 0])
+    q = [0, 0.4, -0.7, 0]
+    expected = _homogeneous(rotation=geometry.rz_matrix(0.4)) @ _homogeneous([1, 0, 0]) @ _homogeneous(rotation=geometry.rz_matrix(-0.7)) @ _homogeneous([0.8, 0, 0])
+    np.testing.assert_allclose(chain.forward_kinematics(q), expected, atol=1e-14)
+    solution = chain.inverse_kinematics([1.2, 0.6, 0], initial_position=[0, 0.3, 0.5, 0])
+    np.testing.assert_allclose(chain.forward_kinematics(solution)[:3, 3], [1.2, 0.6, 0], atol=1e-6)

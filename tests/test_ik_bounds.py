@@ -27,7 +27,7 @@ def test_outside_initial_position_is_clipped_with_a_warning():
 def test_ik_from_the_default_position_with_a_joint_on_its_lower_bound(optimizer):
     """Issue #142: an XY table (prismatic joints with lower="0") carrying a two-link arm. Starting from the default
     initial position, every joint at zero, the optimizer used to stop immediately on the starting point"""
-    my_chain = chain.Chain.from_urdf_file(XY_TABLE_ARM, last_link_vector=[0, 0, 0.5])
+    my_chain = chain.Chain.from_urdf_file(XY_TABLE_ARM, tip_offset=[0, 0, 0.5])
     for target in ([1, 1.5, 1.5], [0.5, 0.5, 1.1], [2.5, 0.2, 0.9]):
         joints = my_chain.inverse_kinematics(target, optimizer=optimizer)
         np.testing.assert_allclose(my_chain.forward_kinematics(joints)[:3, 3], target, atol=1e-4)
@@ -36,7 +36,7 @@ def test_ik_from_the_default_position_with_a_joint_on_its_lower_bound(optimizer)
 
 
 def test_ik_with_an_initial_position_outside_the_bounds():
-    my_chain = chain.Chain.from_urdf_file(XY_TABLE_ARM, last_link_vector=[0, 0, 0.5])
+    my_chain = chain.Chain.from_urdf_file(XY_TABLE_ARM, tip_offset=[0, 0, 0.5])
     target = [1, 1.5, 1.5]
     with pytest.warns(UserWarning, match="outside the bounds"):
         joints = my_chain.inverse_kinematics(target, initial_position=[0, -1, 5, 0, 0, 0, 0])

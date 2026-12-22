@@ -446,7 +446,9 @@ def inverse_kinematic_optimization(chain, target_frame, starting_nodes_angles, r
         # We need to unzip the bounds
         real_bounds = np.moveaxis(real_bounds, -1, 0)
         # The exact jacobian, from the precomputed derivatives of the links, rather than finite differences
-        optimizer_options.setdefault("jac", optimize_total_jacobian)
+        # (which remain for the links that are not a Joint)
+        if chain._only_joints():
+            optimizer_options.setdefault("jac", optimize_total_jacobian)
         res = scipy.optimize.least_squares(optimize_total, x0, bounds=real_bounds, **optimizer_options)
 
     if res.status != -1:

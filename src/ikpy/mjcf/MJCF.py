@@ -279,9 +279,9 @@ def _ball_joint_links(joint_info, origin_translation, origin_rotation, post_tran
     } for index, (suffix, axis) in enumerate(BALL_JOINT_AXES)]
 
 
-def _traverse_body_tree(defaults, body_elem, compiler_settings, chain_path, base_elements, current_depth=0, follow_first_child=True):
+def _body_links(defaults, body_elem, compiler_settings, chain_path):
     """
-    Recursively traverse the body tree and extract kinematic chain.
+    Append the links of a body of the chain: one per joint, or a fixed link when the body has no joint.
 
     Parameters
     ----------
@@ -294,27 +294,9 @@ def _traverse_body_tree(defaults, body_elem, compiler_settings, chain_path, base
         Compiler settings
     chain_path: list
         List to accumulate chain elements
-    base_elements: list or None
-        List of body names to follow, or None to follow first child
-    current_depth: int
-        Current recursion depth
-    follow_first_child: bool
-        Once the list of names is exhausted, whether to go on with the first child of each body down to a leaf
-        (the deprecated behaviour) or to stop
-
-    Returns
-    -------
-    bool
-        True if we should continue traversing
     """
-    body_name = body_elem.get("name", f"body_{current_depth}")
+    body_name = body_elem.get("name")
     logs.logger.debug(f"Processing body: {body_name}")
-
-    # Check if we should process this body based on base_elements
-    if base_elements is not None and len(base_elements) > 0:
-        if body_name != base_elements[0]:
-            return False
-        base_elements = base_elements[1:]
 
     # Class applied to the joints of this body that don't name one (childclass, inherited down the body tree)
     childclass = defaults["bodies"][body_elem]
@@ -399,21 +381,6 @@ def _traverse_body_tree(defaults, body_elem, compiler_settings, chain_path, base
                 "post_transform": post_transform,
             })
 
-    # Find child bodies and traverse
-    child_bodies = body_elem.findall("body")
-    next_body = None
-    if base_elements is not None and len(base_elements) > 0:
-        # Follow the specified path (if the specified body is not found, stop)
-        next_body = next((child for child in child_bodies if child.get("name") == base_elements[0]), None)
-    elif follow_first_child and len(child_bodies) > 0:
-        next_body = child_bodies[0]
-        base_elements = None
-
-    if next_body is not None:
-        _traverse_body_tree(defaults, next_body, compiler_settings, chain_path, base_elements, current_depth + 1, follow_first_child)
-
-    return True
-
 
 def _mjcf_tree(worldbody):
     """Index the bodies of a MJCF file: name -> element, child -> parent name, parent -> child names"""
@@ -450,7 +417,7 @@ def _resolve_mjcf_path(worldbody, base, tip):
     return selection.path_between(parent_of, base, tip)
 
 
-def get_mjcf_parameters(mjcf_file, base=None, tip=None, tip_offset=None, symbolic=True, base_elements=None, last_link_vector=None):
+def get_mjcf_parameters(mjcf_file, base=None, tip=None, tip_offset=None, symbolic=True):
     """
     Returns translated parameters from the given MJCF file.
     Parse the MJCF bodies and joints into IKPY links.
@@ -469,12 +436,7 @@ def get_mjcf_parameters(mjcf_file, base=None, tip=None, tip_offset=None, symboli
         Optional: a translation added at the end of the chain, in the frame of the tip body (the end-effector
         offset)
     symbolic: bool
-        Use symbolic matrix computations
-    base_elements: list of strings
-        Deprecated, use base and tip. An ordered list of body names to follow; when the list is exhausted, the
-        parser follows the first child of each body down to a leaf.
-    last_link_vector: numpy.array
-        Deprecated, use tip_offset.
+        Ignored since IKPy 5.0: the kinematics are always precomputed, without sympy
 
     Returns
     -------
@@ -505,32 +467,13 @@ def get_mjcf_parameters(mjcf_file, base=None, tip=None, tip_offset=None, symboli
 
     defaults = {"joints": _get_joint_defaults(root), "bodies": _get_body_classes(worldbody)}
 
-    base, tip, tip_offset, legacy = selection.resolve_selection(base, tip, tip_offset, base_elements, last_link_vector)
+    if worldbody.find("body") is None:
+        raise ValueError("No body found in worldbody")
+    path = _resolve_mjcf_path(worldbody, base, tip)
+    bodies, _, _ = _mjcf_tree(worldbody)
     chain_path = []
-
-    if legacy is not None:
-        # Deprecated: follow the given body names, then the first child of each body down to a leaf
-        base_elements = list(legacy[0]) if legacy[0] is not None else []
-        if len(base_elements) > 0:
-            start_body = None
-            for body in worldbody.iter("body"):
-                if body.get("name") == base_elements[0]:
-                    start_body = body
-                    break
-            if start_body is None:
-                raise ValueError(f"Starting body '{base_elements[0]}' not found in MJCF")
-            _traverse_body_tree(defaults, start_body, compiler_settings, chain_path, base_elements)
-        else:
-            first_body = worldbody.find("body")
-            if first_body is None:
-                raise ValueError("No body found in worldbody")
-            _traverse_body_tree(defaults, first_body, compiler_settings, chain_path, None)
-    else:
-        if worldbody.find("body") is None:
-            raise ValueError("No body found in worldbody")
-        path = _resolve_mjcf_path(worldbody, base, tip)
-        bodies, _, _ = _mjcf_tree(worldbody)
-        _traverse_body_tree(defaults, bodies[path[0]], compiler_settings, chain_path, path, follow_first_child=False)
+    for body_name in path:
+        _body_links(defaults, bodies[body_name], compiler_settings, chain_path)
 
     # Convert chain_path to Joint objects
     parameters = []

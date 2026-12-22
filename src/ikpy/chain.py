@@ -25,6 +25,19 @@ except ImportError:
     JAX_AVAILABLE = False
 
 
+# Default of the deprecated symbolic argument, to tell whether the caller gave it
+_NOT_GIVEN = object()
+
+
+def _symbolic_argument(symbolic):
+    """Warn when the deprecated symbolic argument is given, and return the value to pass on to the parsers"""
+    if symbolic is _NOT_GIVEN:
+        return True
+    warnings.warn("The symbolic argument is ignored since IKPy 5.0, the kinematics are always precomputed, without sympy: "
+                  "it will be removed in a future version", DeprecationWarning, stacklevel=3)
+    return symbolic
+
+
 def _joint_values(joints):
     """The joint values as a float array, a None (the value of a fixed link in old code) counting as 0"""
     values = np.array(joints, dtype=float)
@@ -377,8 +390,15 @@ class Chain:
             derivatives[master_index] = derivatives[master_index] + multiplier * derivatives[index]
         return frame, derivatives[self.active_links_mask]
 
+    def _only_joints(self):
+        """Whether every link is a :class:`ikpy.link.Joint`, with precomputed coefficients. A link of another class
+        (a subclass of :class:`ikpy.link.Link` implementing get_link_frame_matrix) is computed link by link"""
+        return all(isinstance(link, link_lib.Joint) for link in self.links)
+
     def _link_frames(self, q):
         """The frame of each link relative to the previous one, for the joint values q: (n_links, 4, 4)"""
+        if not self._only_joints():
+            return np.stack([np.asarray(link.get_link_frame_matrix(value), dtype=float) for link, value in zip(self.links, q)])
         basis = np.stack([np.ones_like(q), q, np.sin(q), np.cos(q)], axis=1)
         return np.einsum("nk,nkij->nij", basis, self._coefficients())
 
@@ -899,23 +919,24 @@ class Chain:
                 name=name
             )
 
-        # Format v1: the chain is selected with the deprecated base_elements. This is our own file format, so no
-        # deprecation warning for the user: the chain is simply loaded the way it was saved
+        # Format v1: the chain is selected with "elements", a list of names completed by following the first child
+        # of each element down to a leaf, and "last_link_vector", the tip offset. This is our own file format: it
+        # keeps loading silently, translated into the base and tip of the same chain
         elements = chain_config["elements"]
         if elements == "":
             elements = None
-        last_link_vector = chain_config["last_link_vector"]
-        if last_link_vector == "":
-            last_link_vector = None
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-            return cls.from_urdf_file(
-                urdf_file=urdf_file,
-                base_elements=elements,
-                active_links_mask=active_links_mask,
-                last_link_vector=last_link_vector,
-                name=name
-            )
+        tip_offset = chain_config.get("last_link_vector")
+        if tip_offset == "":
+            tip_offset = None
+        base, tip = URDF._v1_base_and_tip(urdf_file, elements)
+        return cls.from_urdf_file(
+            urdf_file=urdf_file,
+            base=base,
+            tip=tip,
+            tip_offset=tip_offset,
+            active_links_mask=active_links_mask,
+            name=name
+        )
 
     def to_json_file(self, force=False):
         """
@@ -933,27 +954,16 @@ class Chain:
 
         """
         metadata = self._urdf_metadata
-        if "base_elements" in metadata:
-            # The chain was selected with the deprecated base_elements: keep the v1 format
-            chain_dict = {
-                "elements": metadata["base_elements"],
-                "urdf_file": os.path.basename(metadata["urdf_file"]),
-                "active_links_mask": self.links_mask,
-                "last_link_vector": metadata["last_link_vector"],
-                "name": self.name,
-                "version": "v1"
-            }
-        else:
-            tip_offset = metadata.get("tip_offset")
-            chain_dict = {
-                "base": metadata.get("base"),
-                "tip": metadata.get("tip"),
-                "tip_offset": None if tip_offset is None else [float(x) for x in tip_offset],
-                "urdf_file": os.path.basename(metadata["urdf_file"]),
-                "active_links_mask": self.links_mask,
-                "name": self.name,
-                "version": "v2"
-            }
+        tip_offset = metadata.get("tip_offset")
+        chain_dict = {
+            "base": metadata.get("base"),
+            "tip": metadata.get("tip"),
+            "tip_offset": None if tip_offset is None else [float(x) for x in tip_offset],
+            "urdf_file": os.path.basename(metadata["urdf_file"]),
+            "active_links_mask": self.links_mask,
+            "name": self.name,
+            "version": "v2"
+        }
 
         if os.path.exists(self._json_path) and not force:
             raise OSError(f"File {self._json_path} exists")
@@ -965,7 +975,7 @@ class Chain:
         return self._json_path
 
     @classmethod
-    def from_urdf_file(cls, urdf_file, *, base=None, tip=None, tip_offset=None, active_links_mask=None, name="chain", symbolic=True, jax_precompile=True, base_elements=None, last_link_vector=None, base_element_type=None):
+    def from_urdf_file(cls, urdf_file, *, base=None, tip=None, tip_offset=None, active_links_mask=None, name="chain", symbolic=_NOT_GIVEN, jax_precompile=True):
         """Creates a chain from an URDF file
 
         A URDF describes a tree of links connected by joints; the chain is the path from `base` to `tip`, which
@@ -992,18 +1002,10 @@ class Chain:
         name: str
             The name of the Chain
         symbolic: bool
-            Use symbolic computations
+            Deprecated and ignored since IKPy 5.0: the kinematics are always precomputed, without sympy
         jax_precompile: bool
             If True (default), JAX functions are compiled when the JAX cache is first accessed.
             If False, compilation is deferred to the first JAX call.
-        base_elements: list of strings
-            Deprecated, use base and tip. An ordered list of link and joint names to follow, alternating links
-            and joints; when the list is exhausted, the parser follows the first child of each element down to
-            a leaf.
-        last_link_vector: numpy.array
-            Deprecated, use tip_offset, which means the same thing.
-        base_element_type: str
-            Deprecated. The type of the first element in ``base_elements``, "link" or "joint".
 
         Example
         -------
@@ -1018,21 +1020,13 @@ class Chain:
         * URDF joints = IKPY links
         * URDF links are not used by IKPY. They are thrown away when parsing
         """
-        links = URDF.get_urdf_parameters(urdf_file, base=base, tip=tip, tip_offset=tip_offset, symbolic=symbolic, base_elements=base_elements, last_link_vector=last_link_vector, base_element_type=base_element_type)
-
-        if base_elements is not None or base_element_type is not None:
-            urdf_metadata = {
-                "base_elements": base_elements,
-                "urdf_file": urdf_file,
-                "last_link_vector": last_link_vector if last_link_vector is not None else tip_offset
-            }
-        else:
-            urdf_metadata = {
-                "base": base,
-                "tip": tip,
-                "tip_offset": tip_offset if tip_offset is not None else last_link_vector,
-                "urdf_file": urdf_file
-            }
+        links = URDF.get_urdf_parameters(urdf_file, base=base, tip=tip, tip_offset=tip_offset, symbolic=_symbolic_argument(symbolic))
+        urdf_metadata = {
+            "base": base,
+            "tip": tip,
+            "tip_offset": tip_offset,
+            "urdf_file": urdf_file
+        }
 
         # Add an origin link at the beginning
         chain = cls([link_lib.OriginLink()] + links, active_links_mask=active_links_mask, name=name, urdf_metadata=urdf_metadata, jax_precompile=jax_precompile)
@@ -1042,7 +1036,6 @@ class Chain:
         chain.urdf_file = urdf_file
         chain.base = base
         chain.tip = tip
-        chain.base_elements = base_elements
 
         return chain
 
@@ -1057,7 +1050,7 @@ class Chain:
         return np.compress(self.active_links_mask, joints, axis=0)
 
     @classmethod
-    def from_mjcf_file(cls, mjcf_file, *, base=None, tip=None, tip_offset=None, active_links_mask=None, name="chain", symbolic=True, base_elements=None, last_link_vector=None):
+    def from_mjcf_file(cls, mjcf_file, *, base=None, tip=None, tip_offset=None, active_links_mask=None, name="chain", symbolic=_NOT_GIVEN):
         """Creates a chain from a MuJoCo MJCF file
 
         MJCF nests bodies inside each other; the chain is the path from the `base` body to the `tip` body.
@@ -1080,12 +1073,7 @@ class Chain:
         name: str
             The name of the Chain
         symbolic: bool
-            Use symbolic computations
-        base_elements: list of strings
-            Deprecated, use base and tip. An ordered list of body names to follow; when the list is exhausted,
-            the parser follows the first child of each body down to a leaf.
-        last_link_vector: numpy.array
-            Deprecated, use tip_offset.
+            Deprecated and ignored since IKPy 5.0: the kinematics are always precomputed, without sympy
 
         Returns
         -------
@@ -1098,12 +1086,11 @@ class Chain:
         >>> chain = Chain.from_mjcf_file("ur5e.xml", base="base", tip="wrist_3_link")
         >>> chain.forward_kinematics([0] * len(chain.links))
         """
-        links = MJCF.get_mjcf_parameters(mjcf_file, base=base, tip=tip, tip_offset=tip_offset, symbolic=symbolic, base_elements=base_elements, last_link_vector=last_link_vector)
+        links = MJCF.get_mjcf_parameters(mjcf_file, base=base, tip=tip, tip_offset=tip_offset, symbolic=_symbolic_argument(symbolic))
         mjcf_metadata = {
             "base": base,
             "tip": tip,
-            "tip_offset": tip_offset if tip_offset is not None else last_link_vector,
-            "base_elements": base_elements,
+            "tip_offset": tip_offset,
             "mjcf_file": mjcf_file
         }
         # Add an origin link at the beginning
@@ -1113,12 +1100,11 @@ class Chain:
         chain.mjcf_file = mjcf_file
         chain.base = base
         chain.tip = tip
-        chain.base_elements = base_elements
 
         return chain
 
     @classmethod
-    def from_bvh_file(cls, bvh_file, *, base=None, tip=None, tip_offset=None, active_links_mask=None, name="chain", symbolic=True, scale=1.0, base_elements=None, last_link_vector=None):
+    def from_bvh_file(cls, bvh_file, *, base=None, tip=None, tip_offset=None, active_links_mask=None, name="chain", symbolic=_NOT_GIVEN, scale=1.0):
         """Creates a chain from a BVH (Biovision Hierarchy) motion capture file
 
         Each channel of a BVH joint becomes a link of the chain, named ``<joint>_<channel>`` (for example
@@ -1144,14 +1130,10 @@ class Chain:
         name: str
             The name of the Chain
         symbolic: bool
-            Use symbolic computations
+            Deprecated and ignored since IKPy 5.0: the kinematics are always precomputed, without sympy
         scale: float
             A factor applied to all the lengths of the file (offsets, end sites and position channels), to
             convert them to meters: BVH files do not specify their unit, and are often in centimeters or inches.
-        base_elements: list of strings
-            Deprecated, use base and tip.
-        last_link_vector: numpy.array
-            Deprecated, use tip_offset.
 
         Returns
         -------
@@ -1166,12 +1148,11 @@ class Chain:
         >>> trajectory, frame_time = BVH.get_bvh_motion("walk.bvh", base="Hips", tip="LeftHand", scale=0.01)
         >>> hand_frames = [chain.forward_kinematics(joints) for joints in trajectory]
         """
-        links = BVH.get_bvh_parameters(bvh_file, base=base, tip=tip, tip_offset=tip_offset, symbolic=symbolic, scale=scale, base_elements=base_elements, last_link_vector=last_link_vector)
+        links = BVH.get_bvh_parameters(bvh_file, base=base, tip=tip, tip_offset=tip_offset, symbolic=_symbolic_argument(symbolic), scale=scale)
         bvh_metadata = {
             "base": base,
             "tip": tip,
-            "tip_offset": tip_offset if tip_offset is not None else last_link_vector,
-            "base_elements": base_elements,
+            "tip_offset": tip_offset,
             "bvh_file": bvh_file,
             "scale": scale
         }
@@ -1181,7 +1162,6 @@ class Chain:
         chain.bvh_file = bvh_file
         chain.base = base
         chain.tip = tip
-        chain.base_elements = base_elements
         chain.scale = scale
 
         return chain
