@@ -25,7 +25,7 @@ position:
 
    joints = baxter_left_arm_chain.inverse_kinematics(target_position=[0.1, 0.5, -0.1])
 
-The result has one value per link, the inactive ones included. To reach a frame:
+The result has one value per joint, the inactive ones included. To reach a frame:
 
 .. code-block:: python
 
@@ -38,9 +38,11 @@ How it works
 ------------
 
 IKPy solves the inverse kinematics as an optimization problem: it minimizes the distance between the frame
-of the tip and the target, within the bounds of the active links, with SciPy. The default optimizer is
+of the tip and the target, within the bounds of the active joints, with SciPy. The default optimizer is
 `scipy.optimize.least_squares <https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.least_squares.html>`__; ``optimizer="scalar"`` uses `scipy.optimize.minimize <https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.minimize.html>`__ instead
-(the default before IKPy 3.3).
+(the default before IKPy 3.3). The least squares optimizer gets the exact Jacobian of the residual,
+computed from the precomputed transformations of the joints (see :ref:`ug-joints`), rather than an estimate by
+finite differences.
 
 The residual minimized by the solver is available as :func:`ikpy.inverse_kinematics.target_error`, to check
 a solution:
@@ -52,7 +54,30 @@ a solution:
 
    error = np.linalg.norm(target_error(chain, joints, frame, orientation_mode="all"))
 
-A target out of reach gets the closest configuration the optimizer finds, without an error.
+A target out of reach gets the closest configuration the optimizer finds, without an error, but with a
+warning: see below.
+
+When the target is not reached
+------------------------------
+
+When the solution misses the target by more than ``max_position_error`` (1e-4 m by default) or
+``max_orientation_error`` (1e-3 rad, the angle between the targeted and the reached orientation), the inverse
+kinematics emit an :class:`ikpy.IKConvergenceWarning <ikpy.inverse_kinematics.IKConvergenceWarning>`. Either the target is out of reach, or the optimizer
+stopped in a local minimum: the warning gives the errors and what to do, typically trying several starting
+points (see :ref:`ug-multi-start`). A multi-start warns once, on its best solution, and a trajectory once for
+all its steps.
+
+The returned configuration is still the closest one found. Change the tolerances, or give ``None`` to not check
+one of them, or use the standard warning filters:
+
+.. code-block:: python
+
+   import warnings
+   import ikpy
+
+   chain.inverse_kinematics(target, max_position_error=1e-3)
+   warnings.simplefilter("error", ikpy.IKConvergenceWarning)   # an error rather than a warning
+   warnings.simplefilter("ignore", ikpy.IKConvergenceWarning)  # silence it
 
 Optimizer options
 -----------------
@@ -77,8 +102,9 @@ Everything else goes through ``optimizer_kwargs``, forwarded as-is to the SciPy 
 
    chain.inverse_kinematics(target_position=target, optimizer_kwargs={"loss": "soft_l1"})
 
-The bounds are derived from the limits of the links, so they cannot be set there, and neither can an option
-that ``optimizer_budget`` or ``tol`` already sets.
+The bounds are derived from the limits of the joints, so they cannot be set there, and neither can an option
+that ``optimizer_budget`` or ``tol`` already sets. On the JAX backend, giving ``optimizer_kwargs`` selects its
+scipy solver (see :ref:`ug-jax-backend`), to which they are forwarded.
 
 ``joint_motion_weight`` makes moving the joints away from the starting point cost, against the error on the
 target: the optimizer minimizes ``||error||^2 + joint_motion_weight^2 * ||x - x0||^2``. Among the
@@ -94,19 +120,28 @@ it is refused with the multi-start below.
    ``regularization_parameter`` is the deprecated name of ``joint_motion_weight`` since IKPy 4.8. From IKPy
    3.3 to 4.7, it biased the solution instead of pulling it towards the starting point.
 
+.. _ug-multi-start:
+
 Starting points and multi-start
 -------------------------------
 
 The optimizer is local: it converges to the solution closest to its starting point, ``initial_position``
-(by default 0 for every active link, the value of the mask for every held link). In the usual case, give the
+(by default 0 for every active joint, the value of the mask for every held joint). In the usual case, give the
 current configuration of the robot:
 
 .. code-block:: python
 
    joints = chain.inverse_kinematics(target_position, initial_position=current_joints)
 
-A configuration given as ``initial_position`` mirrors the ``active_links_mask``: a number for each active
-link, ``False`` for each held link (see :ref:`ug-active-links-mask`).
+A configuration given as ``initial_position`` mirrors the ``active_joints_mask``: a number for each active
+joint, and for each held joint either ``False`` or the value of the mask (see :ref:`ug-active-joints-mask`).
+So the previous solution can be given back as it is, which is the usual warm start:
+
+.. code-block:: python
+
+   joints = chain.inverse_kinematics(target_position)
+   # A nearby target, starting from the previous solution
+   joints = chain.inverse_kinematics(next_target_position, initial_position=joints)
 
 When a single start lands in a poor local minimum, give several starting points: the best solution is
 returned.
@@ -122,11 +157,11 @@ returned.
    # 10 drawn points, reproducible
    chain.inverse_kinematics(target, initial_position={"n": 10, "seed": 0})
 
-   # The starting points themselves, a list of configurations of shape (n_starts, n_links)
+   # The starting points themselves, a list of configurations of shape (n_starts, n_joints)
    chain.inverse_kinematics(target, initial_position=[home_joints, current_joints])
 
-Starting points are drawn uniformly within the bounds of the active links, and within a full turn for a
-revolute link without bounds.
+Starting points are drawn uniformly within the bounds of the active joints, and within a full turn for a
+revolute joint without bounds.
 
 To get every distinct solution of a target rather than the best one (elbow up and elbow down, wrist
 flipped...), ``chain._inverse_kinematics_solutions_frame(frame, initial_position=20, max_error=1e-3)``
@@ -160,11 +195,12 @@ trajectory then follows, and ``joint_motion_weight`` pulls every step towards th
 motion on one branch of solutions where the starting point alone does not. The first step is pulled towards
 ``initial_position``, unless it runs the multi-start.
 
+.. _ug-jax-backend:
+
 The JAX backend
 ---------------
 
-Kinematics can also run on `JAX <https://jax.readthedocs.io>`_, with JIT compilation and an analytical
-Jacobian computed by automatic differentiation. It is optional:
+Kinematics can also run on `JAX <https://jax.readthedocs.io>`_, compiled just in time. It is optional:
 
 .. code-block:: bash
 
@@ -176,25 +212,41 @@ Select it with ``backend="jax"``, on ``forward_kinematics`` and on every inverse
 
    joints = chain.inverse_kinematics(target_position=[0.5, 0.2, 0.3], backend="jax")
 
-``optimizer_budget``, ``tol`` and ``optimizer_kwargs`` work the same way. The JAX backend always uses
-`scipy.optimize.least_squares <https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.least_squares.html>`__, with a few options of its own:
+Since IKPy 5.0, the JAX backend solves the inverse kinematics with a Levenberg-Marquardt solver written in
+JAX: the whole solve is compiled in one piece, without going back to Python at each iteration, which makes it
+several times faster than the NumPy backend. ``optimizer_budget``, ``tol`` and ``joint_motion_weight`` work as
+on the NumPy backend. A multi-start (see :ref:`ug-multi-start`) solves all its starting points at once, which
+makes many starting points affordable:
+
+.. code-block:: python
+
+   joints = chain.inverse_kinematics_frame(frame, initial_position={"points": [current], "n": 15, "seed": 0},
+                                           orientation_mode="all", backend="jax")
+
+JAX computes in float32 unless its float64 mode is enabled, which the precision of the solution follows
+(about 1e-7 m in float32): enable it with ``jax.config.update("jax_enable_x64", True)`` before using JAX.
+
+The former solver, `scipy.optimize.least_squares <https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.least_squares.html>`__
+driven with the Jacobian computed by JAX, stays available with ``solver="scipy"``, and is selected as soon as
+``optimizer_kwargs`` or one of its ``scipy_*`` options is given:
 
 .. code-block:: python
 
    chain.inverse_kinematics(
        target_position=target,
        backend="jax",
-       optimizer_budget=10,
+       solver="scipy",
        scipy_method="trf",            # "trf", "dogbox" or "lm"
        scipy_x_scale="jac",           # auto-scaling (default)
        use_analytical_jacobian=True,  # False for finite differences
    )
 
-Options meant for the NumPy optimizer (such as ``optimizer="scalar"`` or ``joint_motion_weight``) are
-ignored by the JAX backend, with a warning.
+Options meant for the NumPy optimizer only (such as ``optimizer="scalar"``) are ignored by the JAX backend,
+with a warning.
 
-The functions of a chain are compiled when the JAX backend is first used (from one to a few seconds);
-later calls are fast. ``jax_precompile=False``, on the constructor or ``from_urdf_file``, defers the
-compilation of each function to its first call. JAX pays off on chains of 5 joints or more, in trajectory
-tracking and real-time loops; for simple chains and one-off computations, the NumPy backend avoids the
-compilation overhead. See :mod:`ikpy.jax_backend`.
+The forward kinematics of a chain are compiled when the JAX backend is first used (well under a second), and
+the inverse kinematics on their first call, separately for each mode: the orientation mode, with or without
+``joint_motion_weight``, a single start or a multi-start, and the scipy solver. Each new mode thus compiles
+again on its first use (about a second), then runs compiled. ``jax_precompile=False``, on
+the constructor or ``from_urdf_file``, defers the compilation of the forward kinematics to their first call
+too. See :mod:`ikpy.jax_backend`.

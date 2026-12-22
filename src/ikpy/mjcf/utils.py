@@ -1,8 +1,10 @@
 """
 Utility functions for MJCF parsing.
-Contains conversion functions for various orientation representations used in MJCF.
+Contains the conversions between the orientation representations of MJCF and rotation matrices, which the joints of
+IKPy keep. The RPY (roll-pitch-yaw) variants are kept for compatibility.
 
 MJCF supports multiple ways to specify frame orientations:
+
 - quat: quaternion (w, x, y, z)
 - axisangle: axis (x, y, z) and angle
 - euler: Euler angles with configurable sequence
@@ -11,6 +13,8 @@ MJCF supports multiple ways to specify frame orientations:
 """
 
 import numpy as np
+
+from ikpy.utils import geometry
 
 
 def quat_to_rotation_matrix(quat):
@@ -47,7 +51,9 @@ def rotation_matrix_to_rpy(R):
     """
     Convert a rotation matrix to roll-pitch-yaw (RPY) angles.
 
-    Uses the convention: R = Rz(yaw) * Ry(pitch) * Rx(roll)
+    Uses the convention: R = Rz(yaw) * Ry(pitch) * Rx(roll), the inverse of :func:`ikpy.utils.geometry.rpy_matrix`.
+
+    The MJCF parser no longer needs this conversion: joints keep the rotation matrix of their frame.
 
     Parameters
     ----------
@@ -59,22 +65,7 @@ def rotation_matrix_to_rpy(R):
     list
         [roll, pitch, yaw] in radians
     """
-    # Handle gimbal lock cases
-    if abs(R[2, 0]) >= 1 - 1e-10:
-        # Gimbal lock
-        yaw = 0
-        if R[2, 0] < 0:
-            pitch = np.pi / 2
-            roll = np.arctan2(R[0, 1], R[0, 2])
-        else:
-            pitch = -np.pi / 2
-            roll = np.arctan2(-R[0, 1], -R[0, 2])
-    else:
-        pitch = np.arcsin(-R[2, 0])
-        roll = np.arctan2(R[2, 1], R[2, 2])
-        yaw = np.arctan2(R[1, 0], R[0, 0])
-
-    return [roll, pitch, yaw]
+    return geometry.rotation_matrix_to_rpy(R).tolist()
 
 
 def quat_to_rpy(quat):
@@ -197,6 +188,26 @@ def _euler_rotation_matrix(angles, sequence):
             R = rotation @ R
 
     return R
+
+
+def euler_to_rotation_matrix(euler, sequence="xyz"):
+    """
+    Convert Euler angles to a rotation matrix.
+
+    Parameters
+    ----------
+    euler: list
+        Three Euler angles in radians
+    sequence: str
+        Euler sequence, as in the ``eulerseq`` attribute of the MJCF compiler: lowercase letters for the axes of
+        the rotating frame (e.g., 'xyz', 'zyx'), uppercase letters for the axes of the fixed frame (e.g., 'XYZ')
+
+    Returns
+    -------
+    numpy.array
+        3x3 rotation matrix
+    """
+    return _euler_rotation_matrix(euler, sequence)
 
 
 def euler_to_rpy(euler, sequence="xyz"):
@@ -364,9 +375,9 @@ def rotation_matrix_to_quat(R):
 
 def ball_joint_angles_to_quat(angles):
     """
-    Convert the angles of the three links of a MJCF ball joint to the joint's quaternion.
+    Convert the angles of the three joints of the chain made from a MJCF ball joint to the joint's quaternion.
 
-    The MJCF parser expands a ball joint into three revolute links ``<joint>_x``, ``<joint>_y`` and ``<joint>_z``,
+    The MJCF parser expands a ball joint into three revolute joints ``<joint>_x``, ``<joint>_y`` and ``<joint>_z``,
     whose rotation is ``Rx(angle_x) @ Ry(angle_y) @ Rz(angle_z)``. This gives the quaternion of this rotation, as
     MuJoCo stores it in ``qpos``.
 
@@ -385,7 +396,7 @@ def ball_joint_angles_to_quat(angles):
 
 def quat_to_ball_joint_angles(quat):
     """
-    Convert the quaternion of a MJCF ball joint to the angles of its three links.
+    Convert the quaternion of a MJCF ball joint to the angles of the three joints of the chain made from it.
 
     This is the inverse of :func:`ball_joint_angles_to_quat`, e.g. to start the inverse kinematics from the ``qpos``
     of a MuJoCo model. ``angle_y`` is in [-pi/2, pi/2]; at +-pi/2 (gimbal lock), ``angle_z`` is set to 0.

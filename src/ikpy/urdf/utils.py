@@ -1,30 +1,8 @@
-from xml.etree import ElementTree
-
-from graphviz import Digraph
+"""Inspection of a URDF file: its tree of links and joints, drawn with Graphviz"""
+from ikpy.urdf import URDF
 
 LINK_COLOR = "blue"
 JOINT_COLOR = "green"
-
-
-def _get_next_joints(root, current_link):
-    current_link_name = current_link.attrib["name"]
-    next_joints = []
-    for joint in root.findall("joint"):
-        if joint.find("parent").attrib["link"] == current_link_name:
-            next_joints.append(joint)
-
-    return next_joints
-
-
-def _get_next_links(root, current_joint):
-    child_link_name = current_joint.findall("child")[0].attrib['link']
-    child_link = None
-    for link in root.findall("link"):
-        if link.attrib["name"] == child_link_name:
-            child_link = link
-            break
-
-    return [child_link]
 
 
 class URDFTree:
@@ -38,47 +16,6 @@ class URDFTree:
 
     def __repr__(self):
         return f"URDF Link: {self.name};\n"
-
-
-def _create_robot_tree_aux(dot, root, current_link, current_robot_link):
-    """
-
-    Parameters
-    ----------
-    dot: Digraph
-    root
-    current_link
-    current_robot_link
-
-    Returns
-    -------
-
-    """
-    # TODO: This implementation could be greatly improved
-    # Instead of doing a research of child links for each of the links and passing through all of the links (O(n^2))
-    # We should instead parse each links and create their child/parent relationship once
-    # For example in a dict
-    # And with this we just a have to go through this dict to build the _URDFLInk data structure
-    for next_joint in _get_next_joints(root, current_link):
-        # NOTE: We need to create IDs that are unique to each joint/link and use them as node ids
-        # Actually, some joints and links can have the same name, and they would appear as the same node in the final graph
-
-        # Get next joint
-
-        next_joint_id = "joint_" + next_joint.attrib["name"]
-        dot.node(next_joint_id, label=next_joint.attrib["name"], color=JOINT_COLOR, fillcolor="lightgrey", style="filled")
-        dot.edge("link_" + current_link.attrib["name"], next_joint_id)
-
-        # Get link associated with each joint
-        next_link = _get_next_links(root, next_joint)[0]
-        next_robot_link = URDFTree(name=next_link.attrib["name"])
-        current_robot_link.children_links[next_link.attrib["name"]] = next_robot_link
-        next_link_id = "link_" + next_link.attrib["name"]
-        dot.node(next_link_id, label=next_link.attrib["name"], shape="box", color=LINK_COLOR, fillcolor="lightgrey", style="filled")
-        dot.edge(next_joint_id, next_link_id)
-
-        if next_link is not None:
-            _create_robot_tree_aux(dot, root, next_link, next_robot_link)
 
 
 def get_urdf_tree(urdf_path, root_element, out_image_path=None, legend=False):
@@ -104,20 +41,38 @@ def get_urdf_tree(urdf_path, root_element, out_image_path=None, legend=False):
     urdf_tree: URDFTree
 
     """
-    tree = ElementTree.parse(urdf_path)
-    root = tree.getroot()
+    # Imported here: Graphviz is only needed to draw the tree, it is an optional dependency (the "plot" extra)
+    from graphviz import Digraph
 
-    base_link = root.find(f"link[@name='{root_element}']")
-    if base_link is None:
+    # The same parsing and the same index of the tree as the URDF parser of the chains
+    links, _, _, children_of = URDF._urdf_tree(URDF._parse_urdf(urdf_path))
+    if root_element not in links:
         raise ValueError(f"{root_element} not found in the URDF")
     urdf_tree = URDFTree(root_element)
 
-    # Initialize the rec
     dot = Digraph(name="robot")
     dot.node("link_" + root_element, label=root_element, shape="box", color=LINK_COLOR, fillcolor="lightgrey", style="filled")
 
-    # Parse the tree
-    _create_robot_tree_aux(dot, root, base_link, urdf_tree)
+    # Depth first, each joint followed by its child link and the subtree of that link, in the order of the file.
+    # The nodes are prefixed with their kind: a joint and a link often share a name
+    stack = [(root_element, urdf_tree, iter(children_of[("link", root_element)]))]
+    while stack:
+        link_name, tree_node, joints = stack[-1]
+        joint = next(joints, None)
+        if joint is None:
+            stack.pop()
+            continue
+        joint_id = "joint_" + joint[1]
+        dot.node(joint_id, label=joint[1], color=JOINT_COLOR, fillcolor="lightgrey", style="filled")
+        dot.edge("link_" + link_name, joint_id)
+
+        child_name = children_of[joint][0][1]
+        child_node = URDFTree(name=child_name)
+        tree_node.children_links[child_name] = child_node
+        child_id = "link_" + child_name
+        dot.node(child_id, label=child_name, shape="box", color=LINK_COLOR, fillcolor="lightgrey", style="filled")
+        dot.edge(joint_id, child_id)
+        stack.append((child_name, child_node, iter(children_of.get(("link", child_name), []))))
 
     if legend:
         # Add a little legend

@@ -16,12 +16,12 @@ Installation
 The Chain object
 ----------------
 
-The :class:`~ikpy.chain.Chain` is the main object you will work with: a list of links you can move,
+The :class:`~ikpy.chain.Chain` is the main object you will work with: a list of joints you can move,
 inspect and plot. There are several ways to create one:
 
 * from a robot description: a URDF, MuJoCo (MJCF) or BVH file;
 * from a pre-created JSON chain;
-* manually, from a list of links.
+* manually, from a list of joints.
 
 From a robot description
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -59,53 +59,59 @@ See :ref:`ug-precreated-chains`.
 Manually
 ~~~~~~~~
 
-If your robot has no description file (yet), create the links yourself:
+If your robot has no description file (yet), create the joints yourself, with lengths in meters. The last joint
+is the end effector: a fixed joint, placed at the tip of the hand, that only carries a position:
 
 .. code-block:: python
 
    from ikpy.chain import Chain
-   from ikpy.link import OriginLink, URDFLink
+   from ikpy.joint import Joint
 
-   left_arm_chain = Chain(name="left_arm", links=[
-       OriginLink(),
-       URDFLink(
+   left_arm_chain = Chain(name="left_arm", joints=[
+       Joint.origin(),
+       Joint(
            name="shoulder",
-           origin_translation=[-10, 0, 5],
+           origin_translation=[-0.10, 0, 0.05],
            origin_orientation=[0, 1.57, 0],
            rotation=[0, 1, 0],
        ),
-       URDFLink(
+       Joint(
            name="elbow",
-           origin_translation=[25, 0, 0],
+           origin_translation=[0.25, 0, 0],
            origin_orientation=[0, 0, 0],
            rotation=[0, 1, 0],
        ),
-       URDFLink(
+       Joint(
            name="wrist",
-           origin_translation=[22, 0, 0],
+           origin_translation=[0.22, 0, 0],
            origin_orientation=[0, 0, 0],
            rotation=[0, 1, 0],
+       ),
+       Joint(
+           name="hand",
+           origin_translation=[0.08, 0, 0],
+           joint_type="fixed",
        ),
    ])
 
-See :doc:`chain` for the available kinds of links.
+See :doc:`chain` for the other ways to describe a joint.
 
 Forward kinematics: where is my chain?
 --------------------------------------
 
-Call :meth:`~ikpy.chain.Chain.forward_kinematics` with the position of each joint, one value per link
-(inactive links included):
+Call :meth:`~ikpy.chain.Chain.forward_kinematics` with the position of each joint, one value per joint
+of the chain (inactive joints included):
 
 .. code-block:: python
 
-   frame = left_arm_chain.forward_kinematics([0] * len(left_arm_chain.links))
+   frame = left_arm_chain.forward_kinematics([0] * len(left_arm_chain.joints))
 
 This returns the 4x4 transformation matrix of the tip of the chain, in homogeneous coordinates:
 
 * ``frame[:3, :3]`` is the orientation of the end effector;
 * ``frame[:3, 3]`` is its position.
 
-Pass ``full_kinematics=True`` to get the frame of every link instead.
+Pass ``full_kinematics=True`` to get the frame of every joint instead.
 
 Inverse kinematics: move my chain to a target
 ---------------------------------------------
@@ -117,7 +123,7 @@ a target:
 
    joints = baxter_left_arm_chain.inverse_kinematics([0.1, 0.5, -0.1])
 
-The result has one value per link, the inactive ones included, so it can be given back to
+The result has one value per joint, the inactive ones included, so it can be given back to
 ``forward_kinematics`` or ``plot``. Targets can also include an orientation, and a frame returned by
 ``forward_kinematics`` can be given directly to :meth:`~ikpy.chain.Chain.inverse_kinematics_frame`. See
 :doc:`inverse_kinematics` and :doc:`orientation`.

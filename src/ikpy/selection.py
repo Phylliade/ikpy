@@ -6,39 +6,9 @@ that path is unique, so the two names are all it takes to select it. ``tip_offse
 the end of the chain, in the frame of its last joint.
 
 The former way of selecting a chain, ``base_elements`` (an ordered list of names, completed by following the
-first child of each element) with ``base_element_type`` and ``last_link_vector``, is deprecated and will be
-removed in IKPy 5.0. The functions here translate it and keep its behaviour meanwhile.
+first child of each element) with ``base_element_type`` and ``last_link_vector``, was removed in IKPy 5.0. Only the
+JSON files of format v1 still store it; :meth:`ikpy.chain.Chain.from_json_file` translates them into a base and a tip.
 """
-import warnings
-
-
-def resolve_selection(base=None, tip=None, tip_offset=None, base_elements=None, last_link_vector=None, base_element_type=None, stacklevel=3):
-    """Translate the deprecated selection arguments, and check that the two forms are not mixed
-
-    Returns
-    -------
-    base, tip, tip_offset, legacy
-        ``legacy`` is None with the new form, or the tuple ``(base_elements, base_element_type)`` with the old one
-    """
-    new_form = base is not None or tip is not None or tip_offset is not None
-    old_form = base_elements is not None or last_link_vector is not None or base_element_type is not None
-    if new_form and old_form:
-        raise ValueError("Give the chain with base, tip and tip_offset, or with the deprecated base_elements, base_element_type and last_link_vector, not both")
-
-    if last_link_vector is not None:
-        warnings.warn("last_link_vector is deprecated and will be removed in IKPy 5.0: use tip_offset, which means the same thing", DeprecationWarning, stacklevel=stacklevel)
-        tip_offset = last_link_vector
-
-    legacy = None
-    if base_elements is not None or base_element_type is not None:
-        hint = f"base='{base_elements[0]}'" if base_elements else "base=..."
-        warnings.warn(
-            "base_elements and base_element_type are deprecated and will be removed in IKPy 5.0: select the chain with "
-            f"{hint} and tip=..., the path between the two is found automatically (see Chain.from_urdf_file)",
-            DeprecationWarning, stacklevel=stacklevel)
-        legacy = (base_elements, base_element_type if base_element_type is not None else "link")
-
-    return base, tip, tip_offset, legacy
 
 
 def path_between(parent_of, base, tip, display=str):

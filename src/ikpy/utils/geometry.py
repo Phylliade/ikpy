@@ -1,9 +1,14 @@
 """
-.. module:: geometry_utils
 This module contains helper functions used to compute 3D geometric transformations.
 """
+import warnings
+
 import numpy as np
-import sympy
+
+
+def _symbolic_deprecated(name):
+    warnings.warn(f"{name} is deprecated since IKPy 5.0 and will be removed in a future version: the kinematics no "
+                  "longer use sympy, which is no longer installed with IKPy", DeprecationWarning, stacklevel=3)
 
 
 def rx_matrix(theta):
@@ -25,7 +30,11 @@ def rz_matrix(theta):
 
 
 def symbolic_rz_matrix(symbolic_theta):
-    """Matrice symbolique de rotation autour de l'axe Z"""
+    """Symbolic rotation matrix around the Z axis
+
+    Deprecated since IKPy 5.0: needs sympy, which is no longer installed with IKPy (install it separately)"""
+    _symbolic_deprecated("symbolic_rz_matrix")
+    import sympy
     return sympy.Matrix([
         [sympy.cos(symbolic_theta), -sympy.sin(symbolic_theta), 0],
         [sympy.sin(symbolic_theta), sympy.cos(symbolic_theta), 0],
@@ -48,13 +57,25 @@ def rotation_matrix(phi, theta, psi):
 
 
 def symbolic_rotation_matrix(phi, theta, symbolic_psi):
-    """Return a rotation matrix where psi is symbolic"""
+    """Return a rotation matrix where psi is symbolic
+
+    Deprecated since IKPy 5.0: needs sympy, which is no longer installed with IKPy (install it separately)"""
+    _symbolic_deprecated("symbolic_rotation_matrix")
+    import sympy
     return sympy.Matrix(rz_matrix(phi)) * sympy.Matrix(rx_matrix(theta)) * symbolic_rz_matrix(symbolic_psi)
 
 
 def rpy_matrix(roll, pitch, yaw):
-    """Return a rotation matrix described by the extrinsic roll, pitch, yaw coordinates"""
-    return np.dot(rz_matrix(yaw), np.dot(ry_matrix(pitch), rx_matrix(roll)))
+    """Return a rotation matrix described by the extrinsic roll, pitch, yaw coordinates: Rz(yaw) Ry(pitch) Rx(roll)"""
+    # The product written out: it is computed for every joint of every chain loaded from a URDF
+    cr, sr = np.cos(roll), np.sin(roll)
+    cp, sp = np.cos(pitch), np.sin(pitch)
+    cy, sy = np.cos(yaw), np.sin(yaw)
+    return np.array([
+        [cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr],
+        [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr],
+        [-sp, cp * sr, cp * cr],
+    ])
 
 
 def _axis_rotation_matrix_formula(x, y, z, c, s):
@@ -74,7 +95,11 @@ def axis_rotation_matrix(axis, theta):
 
 
 def symbolic_axis_rotation_matrix(axis, symbolic_theta):
-    """Returns a rotation matrix around the given axis"""
+    """Returns a symbolic rotation matrix around the given axis
+
+    Deprecated since IKPy 5.0: needs sympy, which is no longer installed with IKPy (install it separately)"""
+    _symbolic_deprecated("symbolic_axis_rotation_matrix")
+    import sympy
     [x, y, z] = axis
     c = sympy.cos(symbolic_theta)
     s = sympy.sin(symbolic_theta)
@@ -89,7 +114,11 @@ def get_translation_matrix(mu):
 
 
 def get_symbolic_translation_matrix(mu):
-    """Returns a translation matrix of the given mu"""
+    """Returns a symbolic translation matrix of the given mu
+
+    Deprecated since IKPy 5.0: needs sympy, which is no longer installed with IKPy (install it separately)"""
+    _symbolic_deprecated("get_symbolic_translation_matrix")
+    import sympy
     translation_matrix = sympy.eye(4)
     translation_matrix[:3, 3] = mu
     return sympy.Matrix(translation_matrix)
@@ -132,6 +161,7 @@ def cartesian_to_homogeneous(cartesian_matrix, matrix_type="numpy"):
     if matrix_type == "numpy":
         homogeneous_matrix = np.eye(dimension_x + 1)
     elif matrix_type == "sympy":
+        import sympy
         homogeneous_matrix = sympy.eye(dimension_x + 1)
     else:
         raise ValueError(f"Unknown matrix_type: {matrix_type}")
@@ -156,7 +186,7 @@ def cartesian_to_homogeneous_vectors(cartesian_vector, matrix_type="numpy"):
 
 
 def homogeneous_to_cartesian_vectors(homogeneous_vector):
-    """Convert an homogeneous vector to cartesian vector"""""
+    """Convert an homogeneous vector to cartesian vector"""
     return homogeneous_vector[:-1]
 
 

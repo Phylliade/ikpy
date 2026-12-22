@@ -2,18 +2,18 @@ import numpy as np
 import pytest
 
 from ikpy.chain import Chain
-from ikpy.link import OriginLink, URDFLink
+from ikpy.joint import Joint
 
 
 @pytest.fixture
 def arm():
     """One revolute joint around z, with a 1 m link: the tip reaches the unit circle"""
     links = [
-        OriginLink(),
-        URDFLink("joint", [0, 0, 0], [0, 0, 0], rotation=[0, 0, 1]),
-        URDFLink("tip", [1, 0, 0], [0, 0, 0], joint_type="fixed"),
+        Joint.origin(),
+        Joint("joint", [0, 0, 0], [0, 0, 0], rotation=[0, 0, 1]),
+        Joint("tip", [1, 0, 0], [0, 0, 0], joint_type="fixed"),
     ]
-    return Chain(links, active_links_mask=[0, True, 0])
+    return Chain(links, active_joints_mask=[0, True, 0])
 
 
 @pytest.mark.parametrize("optimizer", ["least_squares", "scalar"])

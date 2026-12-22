@@ -7,12 +7,6 @@
     "pedestal"
   ],
   "urdf_file": "baxter.urdf",
-  "active_links_mask": [
-    0,
-    0,
-    0,
-    0
-  ],
   "last_link_vector": [
     0,
     0.18,

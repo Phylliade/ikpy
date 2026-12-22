@@ -14,7 +14,6 @@ requires-python = ">=3.10"
 dependencies = [
   "numpy",
   "scipy",
-  "sympy",
 ]
 keywords = ["inverse-kinematics", "kinematics", "robotics", "urdf", "mjcf", "bvh"]
 classifiers = [
@@ -38,7 +37,6 @@ jax = ["jax", "jaxlib"]
 
 [project.urls]
 Homepage = "https://github.com/Phylliade/ikpy"
-Documentation = "https://phylliade.github.io/ikpy"
 Changelog = "https://github.com/Phylliade/ikpy/releases"
 Issues = "https://github.com/Phylliade/ikpy/issues"
 DOI = "https://doi.org/10.5281/zenodo.6551105"
@@ -70,3 +68,7 @@ ignore = [
 
 [tool.typos.files]
 extend-exclude = ["doc/_build", "resources", "research", "contrib", "*.ipynb"]
+
+[tool.typos.default.extend-words]
+# Robotis, the maker of the OP3 humanoid
+Robotis = "Robotis"

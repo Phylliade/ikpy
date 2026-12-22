@@ -80,7 +80,7 @@ def plot_chain(chain, joints, ax, name="chain", fit=True):
     ----------
     chain: ikpy.chain.Chain
     joints: list
-        One value per link, as returned by the inverse kinematics
+        One value per joint, as returned by the inverse kinematics
     ax: matplotlib 3D axes
     name: str
         Label of the chain in the legend
@@ -101,13 +101,13 @@ def plot_chain(chain, joints, ax, name="chain", fit=True):
     axis_length = 0.15 * chain_length if chain_length > 0 else 0.1
     rotation_axes = []
     translation_axes = []
-    for index, link in enumerate(chain.links):
-        # The axis of a joint is fixed in the frame of the link, which the motion of the joint leaves unchanged
+    for index, joint in enumerate(chain.joints):
+        # The axis of a joint is fixed in the frame before its motion, which the motion of the joint leaves unchanged
         rotation = transformation_matrixes[index][:3, :3]
-        if link.has_rotation:
-            rotation_axes.append((nodes[index], nodes[index] + axis_length * _unit(rotation @ link.rotation)))
-        if link.has_translation:
-            translation_axes.append((nodes[index], nodes[index] + axis_length * _unit(rotation @ link.translation)))
+        if joint.has_rotation:
+            rotation_axes.append((nodes[index], nodes[index] + axis_length * _unit(rotation @ joint.rotation)))
+        if joint.has_translation:
+            translation_axes.append((nodes[index], nodes[index] + axis_length * _unit(rotation @ joint.translation)))
 
     nodes = np.array(nodes)
     lines = ax.plot(nodes[:, 0], nodes[:, 1], nodes[:, 2], linewidth=5, label=name)
@@ -166,7 +166,7 @@ def animate_trajectory(chain, trajectory, ax=None, targets=None, interval=50, re
     ----------
     chain: ikpy.chain.Chain
     trajectory: array_like
-        The configurations, of shape (n_steps, n_links), such as the output of
+        The configurations, of shape (n_steps, n_joints), such as the output of
         `chain.inverse_kinematics_trajectory_frame`
     ax: matplotlib 3D axes
         Created if not given
@@ -187,7 +187,7 @@ def animate_trajectory(chain, trajectory, ax=None, targets=None, interval=50, re
     """
     trajectory = np.asarray(trajectory, dtype=float)
     if trajectory.ndim != 2:
-        raise ValueError(f"trajectory must have the shape (n_steps, n_links), got {trajectory.shape}")
+        raise ValueError(f"trajectory must have the shape (n_steps, n_joints), got {trajectory.shape}")
     if ax is None:
         fig, ax = init_3d_figure()
     else:

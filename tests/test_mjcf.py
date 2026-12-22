@@ -169,7 +169,7 @@ class TestMJCFParser:
 
     def test_get_mjcf_parameters_simple(self, simple_arm_mjcf):
         """Test parsing simple arm MJCF."""
-        links = MJCF.get_mjcf_parameters(simple_arm_mjcf, base_elements=["base"])
+        links = MJCF.get_mjcf_parameters(simple_arm_mjcf, base="base")
         # Should have: base (fixed), link1 with joint1, link2 with joint2, link3 with joint3
         assert len(links) >= 3  # At least the 3 revolute joints
 
@@ -181,7 +181,7 @@ class TestMJCFParser:
 
     def test_get_mjcf_parameters_ur5e(self, ur5e_mjcf):
         """Test parsing UR5e MJCF."""
-        links = MJCF.get_mjcf_parameters(ur5e_mjcf, base_elements=["base"])
+        links = MJCF.get_mjcf_parameters(ur5e_mjcf, base="base")
         # UR5e has 6 joints
         joint_names = [link.name for link in links if link.joint_type == "revolute"]
         assert len(joint_names) == 6
@@ -265,20 +265,20 @@ class TestMJCFParser:
 
     def test_prismatic_joint(self, prismatic_mjcf):
         """Test parsing prismatic joints."""
-        links = MJCF.get_mjcf_parameters(prismatic_mjcf, base_elements=["base"])
+        links = MJCF.get_mjcf_parameters(prismatic_mjcf, base="base")
 
         # Find the prismatic joint
         prismatic_links = [link for link in links if link.joint_type == "prismatic"]
         assert len(prismatic_links) == 1
         assert prismatic_links[0].name == "slide_joint"
 
-    def test_last_link_vector(self, simple_arm_mjcf):
-        """Test adding last link vector."""
+    def test_tip_offset(self, simple_arm_mjcf):
+        """Test adding a tip offset."""
         last_vec = [0.1, 0, 0]
         links = MJCF.get_mjcf_parameters(
             simple_arm_mjcf,
-            base_elements=["base"],
-            last_link_vector=last_vec
+            base="base",
+            tip_offset=last_vec
         )
         # Last link should be the tip
         assert links[-1].name == "last_joint"
@@ -290,13 +290,8 @@ class TestMJCFParser:
 class TestMJCFChain:
     """Test Chain creation from MJCF files."""
 
-    @pytest.mark.parametrize("symbolic", [True, False])
-    @pytest.mark.parametrize("base_elements", [
-        ["base", "right_arm"],
-        ["base", "right_arm", "tool"],
-    ])
-    def test_chain_from_mjcf_explicit_path(self, tmp_path, base_elements, symbolic):
-        """An explicit path selects a non-first child and keeps its transforms."""
+    def test_chain_from_mjcf_explicit_path(self, tmp_path):
+        """A tip below a non-first child selects that branch and keeps its transforms."""
         mjcf_file = tmp_path / "branched_arm.xml"
         mjcf_file.write_text("""
 <mujoco model="branched_arm">
@@ -312,15 +307,9 @@ class TestMJCFChain:
   </worldbody>
 </mujoco>
 """)
-        original_path = base_elements.copy()
-        my_chain = chain.Chain.from_mjcf_file(
-            mjcf_file,
-            base_elements=base_elements,
-            symbolic=symbolic,
-        )
+        my_chain = chain.Chain.from_mjcf_file(mjcf_file, base="base", tip="tool")
 
-        assert base_elements == original_path
-        assert [link.name for link in my_chain.links] == [
+        assert [link.name for link in my_chain.joints] == [
             "Base link", "base", "right_shoulder", "tool"
         ]
         # A quarter turn moves the one-unit tool offset from +X to +Y.
@@ -331,14 +320,14 @@ class TestMJCFChain:
         """Test creating a chain from simple MJCF."""
         my_chain = chain.Chain.from_mjcf_file(
             simple_arm_mjcf,
-            base_elements=["base"]
+            base="base"
         )
 
         # Should have origin link + parsed links
-        assert len(my_chain.links) >= 4
+        assert len(my_chain.joints) >= 4
 
         # Test forward kinematics with zero configuration
-        joints = [0] * len(my_chain.links)
+        joints = [0] * len(my_chain.joints)
         fk = my_chain.forward_kinematics(joints)
         assert fk.shape == (4, 4)
 
@@ -367,7 +356,6 @@ class TestMJCFChain:
             mjcf_file,
             base="base",
             tip="tip",
-            symbolic=False,
         )
 
         frame = my_chain.forward_kinematics([0, 0, 0.7, -0.4, 0])
@@ -392,7 +380,7 @@ class TestMJCFChain:
   </worldbody>
 </mujoco>
 """)
-        my_chain = chain.Chain.from_mjcf_file(mjcf_file, base="base", tip="tip", symbolic=False)
+        my_chain = chain.Chain.from_mjcf_file(mjcf_file, base="base", tip="tip")
 
         frame = my_chain.forward_kinematics([0, 0.7, 0])
         # Position of the tip body computed by MuJoCo 4.1 with the joint at 0.7 rad
@@ -421,7 +409,7 @@ class TestMJCFChain:
   </worldbody>
 </mujoco>
 """)
-        my_chain = chain.Chain.from_mjcf_file(mjcf_file, base="base", tip="tip", symbolic=False)
+        my_chain = chain.Chain.from_mjcf_file(mjcf_file, base="base", tip="tip")
 
         angle, distance = 0.7, 0.3
         joints = [0, 0, angle, distance, 0]
@@ -451,20 +439,20 @@ class TestMJCFChain:
 </mujoco>
 """)
         with pytest.raises(ValueError, match="zero axis"):
-            chain.Chain.from_mjcf_file(mjcf_file, base="base", tip="tip", symbolic=False)
+            chain.Chain.from_mjcf_file(mjcf_file, base="base", tip="tip")
 
     def test_chain_from_mjcf_ur5e(self, ur5e_mjcf):
         """Test creating a chain from UR5e MJCF."""
         my_chain = chain.Chain.from_mjcf_file(
             ur5e_mjcf,
-            base_elements=["base"],
+            base="base",
             name="ur5e"
         )
 
         assert my_chain.name == "ur5e"
 
         # Test forward kinematics
-        joints = [0] * len(my_chain.links)
+        joints = [0] * len(my_chain.joints)
         fk = my_chain.forward_kinematics(joints)
         assert fk.shape == (4, 4)
 
@@ -472,17 +460,17 @@ class TestMJCFChain:
         """Test forward kinematics calculation."""
         my_chain = chain.Chain.from_mjcf_file(
             simple_arm_mjcf,
-            base_elements=["base"]
+            base="base"
         )
 
         # Zero configuration
-        joints_zero = [0] * len(my_chain.links)
+        joints_zero = [0] * len(my_chain.joints)
         fk_zero = my_chain.forward_kinematics(joints_zero)
 
         # Non-zero configuration
         joints_moved = joints_zero.copy()
         # Find the first active joint and move it
-        for i, link in enumerate(my_chain.links):
+        for i, link in enumerate(my_chain.joints):
             if link.joint_type == "revolute":
                 joints_moved[i] = np.pi / 4
                 break
@@ -496,17 +484,17 @@ class TestMJCFChain:
         """Test inverse kinematics calculation."""
         my_chain = chain.Chain.from_mjcf_file(
             simple_arm_mjcf,
-            base_elements=["base"],
-            last_link_vector=[0.1, 0, 0]
+            base="base",
+            tip_offset=[0.1, 0, 0]
         )
 
         # Create active links mask (first and last are fixed)
-        active_mask = [False] + [link.joint_type != "fixed" for link in my_chain.links[1:-1]] + [False]
-        my_chain.active_links_mask = np.array(active_mask)
+        active_mask = [False] + [link.joint_type != "fixed" for link in my_chain.joints[1:-1]] + [False]
+        my_chain.active_joints_mask = np.array(active_mask)
 
         # Get a target from forward kinematics
-        joints_target = [0] * len(my_chain.links)
-        for i, link in enumerate(my_chain.links):
+        joints_target = [0] * len(my_chain.joints)
+        for i, link in enumerate(my_chain.joints):
             if link.joint_type == "revolute":
                 joints_target[i] = 0.3
         fk_target = my_chain.forward_kinematics(joints_target)
@@ -527,15 +515,15 @@ class TestMJCFChain:
         """Test chain with prismatic joints."""
         my_chain = chain.Chain.from_mjcf_file(
             prismatic_mjcf,
-            base_elements=["base"]
+            base="base"
         )
 
         # Check that we have a prismatic joint
-        has_prismatic = any(link.joint_type == "prismatic" for link in my_chain.links)
+        has_prismatic = any(link.joint_type == "prismatic" for link in my_chain.joints)
         assert has_prismatic
 
         # Test forward kinematics
-        joints = [0] * len(my_chain.links)
+        joints = [0] * len(my_chain.joints)
         fk = my_chain.forward_kinematics(joints)
         assert fk.shape == (4, 4)
 
@@ -543,13 +531,13 @@ class TestMJCFChain:
         """Test full kinematics (all intermediate frames)."""
         my_chain = chain.Chain.from_mjcf_file(
             simple_arm_mjcf,
-            base_elements=["base"]
+            base="base"
         )
 
-        joints = [0] * len(my_chain.links)
+        joints = [0] * len(my_chain.joints)
         frames = my_chain.forward_kinematics(joints, full_kinematics=True)
 
-        assert len(frames) == len(my_chain.links)
+        assert len(frames) == len(my_chain.joints)
         for frame in frames:
             assert frame.shape == (4, 4)
 
@@ -563,11 +551,11 @@ class TestMJCFIntegration:
         """Test that simple arm geometry is parsed correctly."""
         my_chain = chain.Chain.from_mjcf_file(
             simple_arm_mjcf,
-            base_elements=["base"]
+            base="base"
         )
 
         # At zero configuration, the arm should extend along X axis
-        joints = [0] * len(my_chain.links)
+        joints = [0] * len(my_chain.joints)
         fk = my_chain.forward_kinematics(joints)
 
         # The end effector should be at positive X (since all links extend in X)
@@ -581,14 +569,14 @@ class TestMJCFIntegration:
         #        wrist_1, wrist_2, wrist_3
         ur5e_chain = chain.Chain.from_mjcf_file(
             ur5e_mjcf,
-            base_elements=["base"],
+            base="base",
             name="ur5e",
             # Origin and base are fixed, 6 revolute joints active, last inactive
-            active_links_mask=[False, False, True, True, True, True, True, True]
+            active_joints_mask=[False, False, True, True, True, True, True, True]
         )
 
-        print(f"\nUR5e chain has {len(ur5e_chain.links)} links:")
-        for i, link in enumerate(ur5e_chain.links):
+        print(f"\nUR5e chain has {len(ur5e_chain.joints)} links:")
+        for i, link in enumerate(ur5e_chain.joints):
             print(f"  [{i}] {link.name}: {link.joint_type}")
 
         # Define a target position (reachable point in workspace)
@@ -598,7 +586,7 @@ class TestMJCFIntegration:
         ik_result = ur5e_chain.inverse_kinematics(target_position=target_position)
 
         print("\nIK result (joint angles in radians):")
-        for link, angle in zip(ur5e_chain.links, ik_result):
+        for link, angle in zip(ur5e_chain.joints, ik_result):
             if link.joint_type == "revolute":
                 print(f"  {link.name}: {angle:.4f} rad ({np.degrees(angle):.2f} deg)")
 
@@ -669,11 +657,11 @@ class TestMJCFBallJoint:
 
     def test_ball_joint_links(self, tmp_path, recwarn):
         mjcf_file = _write_ball_joint_mjcf(tmp_path)
-        my_chain = chain.Chain.from_mjcf_file(mjcf_file, base="base", tip="tip", symbolic=False)
+        my_chain = chain.Chain.from_mjcf_file(mjcf_file, base="base", tip="tip")
 
-        assert [link.name for link in my_chain.links] == [
+        assert [link.name for link in my_chain.joints] == [
             "Base link", "base", "shoulder_x", "shoulder_y", "shoulder_z", "tip"]
-        ball_links = my_chain.links[2:5]
+        ball_links = my_chain.joints[2:5]
         assert [link.joint_type for link in ball_links] == ["revolute"] * 3
         for link, axis in zip(ball_links, np.eye(3)):
             np.testing.assert_array_equal(link.rotation, axis)
@@ -684,7 +672,7 @@ class TestMJCFBallJoint:
         for link in ball_links[1:]:
             np.testing.assert_array_equal(link.origin_translation, [0, 0, 0])
             np.testing.assert_array_equal(link.origin_orientation, [0, 0, 0])
-        np.testing.assert_array_equal(my_chain.active_links_mask, [False, False, True, True, True, False])
+        np.testing.assert_array_equal(my_chain.active_joints_mask, [False, False, True, True, True, False])
         assert not [w for w in recwarn if "Ball joint" in str(w.message)]
 
     @pytest.mark.parametrize("angle, pitch, joint_range, expected_bounds", [
@@ -699,11 +687,10 @@ class TestMJCFBallJoint:
         for link in links[1:4]:
             assert link.bounds == expected_bounds
 
-    @pytest.mark.parametrize("symbolic", [False, True])
-    def test_ball_joint_forward_kinematics(self, tmp_path, symbolic):
+    def test_ball_joint_forward_kinematics(self, tmp_path):
         """The ball joint rotates the child body by the rotation of its quaternion, around the joint frame."""
         mjcf_file = _write_ball_joint_mjcf(tmp_path)
-        my_chain = chain.Chain.from_mjcf_file(mjcf_file, base="base", tip="tip", symbolic=symbolic)
+        my_chain = chain.Chain.from_mjcf_file(mjcf_file, base="base", tip="tip")
 
         angles = [0.3, -0.5, 0.9]
         frame = my_chain.forward_kinematics([0, 0] + angles + [0])
@@ -717,7 +704,7 @@ class TestMJCFBallJoint:
     def test_ball_joint_inverse_kinematics(self, tmp_path):
         """The tip of a ball joint can reach any point of its sphere, which the old fixed treatment could not."""
         mjcf_file = _write_ball_joint_mjcf(tmp_path, range="")
-        my_chain = chain.Chain.from_mjcf_file(mjcf_file, base="base", tip="tip", symbolic=False)
+        my_chain = chain.Chain.from_mjcf_file(mjcf_file, base="base", tip="tip")
 
         target_position = [0.1 + 0.4 * np.sin(0.4) * np.cos(0.7), 0.4 * np.sin(0.4) * np.sin(0.7), 0.3 + 0.4 * np.cos(0.4)]
         ik_result = my_chain.inverse_kinematics(target_position=target_position)
@@ -841,7 +828,7 @@ class TestMJCFJointAnchor:
     def _chain(self, tmp_path, arm_joints, tip_joints=""):
         mjcf_file = tmp_path / "anchor.xml"
         mjcf_file.write_text(ANCHOR_MJCF.format(arm_joints=arm_joints, tip_joints=tip_joints))
-        return chain.Chain.from_mjcf_file(mjcf_file, base="base", tip="tip", symbolic=False)
+        return chain.Chain.from_mjcf_file(mjcf_file, base="base", tip="tip")
 
     @pytest.mark.parametrize("angle", [0, 0.8, -2.1])
     def test_hinge_rotates_around_its_anchor(self, tmp_path, angle):
@@ -885,16 +872,25 @@ class TestMJCFJointAnchor:
         np.testing.assert_allclose(my_chain.forward_kinematics([0, 0] + angles + [0]), expected, atol=1e-12)
 
     def test_anchor_in_the_last_body(self, tmp_path):
-        """When the chain ends in a body whose joint has an anchor, a fixed link goes back to the body frame"""
+        """When the chain ends in a body whose joint has an anchor, the last frame is still the body frame"""
         my_chain = self._chain(tmp_path, '<joint name="j1" axis="0 0 1"/>', '<joint name="j2" axis="1 0 0" pos="0 0.1 0"/>')
-        assert [link.name for link in my_chain.links] == ["Base link", "base", "j1", "j2", "tip_frame"]
+        assert [link.name for link in my_chain.joints] == ["Base link", "base", "j1", "j2"]
         expected = (_mujoco_body_frame([0.1, -0.05, 0.3], [0.5, -0.3, 1.2], [([0, 0, 0], _hinge([0, 0, 1], 0.6))])
                     @ _mujoco_body_frame([0.02, 0.2, 0.1], [0.1, 0.2, 0.3], [([0, 0.1, 0], _hinge([1, 0, 0], -1.1))]))
-        np.testing.assert_allclose(my_chain.forward_kinematics([0, 0, 0.6, -1.1, 0]), expected, atol=1e-12)
+        np.testing.assert_allclose(my_chain.forward_kinematics([0, 0, 0.6, -1.1]), expected, atol=1e-12)
+
+    def test_frames_are_body_frames(self, tmp_path):
+        """The frame after each joint is the frame of its body, as the xpos and xmat of MuJoCo, even with anchors"""
+        my_chain = self._chain(tmp_path, '<joint name="j1" axis="0 0 1" pos="0.05 0 0.1"/>', '<joint name="j2" axis="1 0 0" pos="0 0.1 0"/>')
+        frames = my_chain.forward_kinematics([0, 0, 0.6, -1.1], full_kinematics=True)
+        arm = _mujoco_body_frame([0.1, -0.05, 0.3], [0.5, -0.3, 1.2], [([0.05, 0, 0.1], _hinge([0, 0, 1], 0.6))])
+        np.testing.assert_allclose(frames[2], arm, atol=1e-12)
+        tip = arm @ _mujoco_body_frame([0.02, 0.2, 0.1], [0.1, 0.2, 0.3], [([0, 0.1, 0], _hinge([1, 0, 0], -1.1))])
+        np.testing.assert_allclose(frames[3], tip, atol=1e-12)
 
     def test_no_extra_link_without_anchor(self, tmp_path):
         my_chain = self._chain(tmp_path, '<joint name="j1" axis="0 0 1"/>', '<joint name="j2" axis="1 0 0"/>')
-        assert [link.name for link in my_chain.links] == ["Base link", "base", "j1", "j2"]
+        assert [link.name for link in my_chain.joints] == ["Base link", "base", "j1", "j2"]
 
 
 
@@ -904,7 +900,7 @@ class TestMJCFJointRef:
     def _chain(self, tmp_path, arm_joints):
         mjcf_file = tmp_path / "ref.xml"
         mjcf_file.write_text(ANCHOR_MJCF.format(arm_joints=arm_joints, tip_joints=""))
-        return chain.Chain.from_mjcf_file(mjcf_file, base="base", tip="tip", symbolic=False)
+        return chain.Chain.from_mjcf_file(mjcf_file, base="base", tip="tip")
 
     @pytest.mark.parametrize("value", [0, 0.8, -2.1])
     def test_hinge_ref(self, tmp_path, value):
@@ -934,6 +930,6 @@ class TestMJCFJointRef:
   </worldbody>
 </mujoco>
 """)
-        my_chain = chain.Chain.from_mjcf_file(mjcf_file, base="base", tip="tip", symbolic=False)
+        my_chain = chain.Chain.from_mjcf_file(mjcf_file, base="base", tip="tip")
         np.testing.assert_allclose(my_chain.forward_kinematics([0, 0, np.pi / 2, 0])[:3, 3], [1, 0, 0.3], atol=1e-12)
         np.testing.assert_allclose(my_chain.forward_kinematics([0, 0, 0, 0])[:3, 3], [0, -1, 0.3], atol=1e-12)

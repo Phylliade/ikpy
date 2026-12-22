@@ -1,3 +1,11 @@
+"""The inverse kinematics of the numpy backend, and the helpers shared by both backends
+
+:func:`inverse_kinematic_optimization` solves the inverse kinematics of a chain with SciPy, from a single starting
+point; :meth:`ikpy.chain.Chain.inverse_kinematics` and the other methods of the chain call it, and add the
+multi-start, the trajectories and the convergence check. This module also holds :class:`IKConvergenceWarning`
+(also available as ``ikpy.IKConvergenceWarning``), the errors of a configuration against a target
+(:func:`target_errors`, :func:`target_error`) and the drawing of starting points (:func:`sample_initial_positions`).
+"""
 import warnings
 
 import numpy as np
@@ -15,6 +23,65 @@ except ImportError:
 
 
 ORIENTATION_COEFF = 1.
+
+# Above these errors, the inverse kinematics warn that the target was not reached (IKConvergenceWarning)
+MAX_POSITION_ERROR = 1e-4
+MAX_ORIENTATION_ERROR = 1e-3
+
+
+class IKConvergenceWarning(UserWarning):
+    """The inverse kinematics did not reach the target: it is out of reach, or the optimizer stopped in a local
+    minimum. Turn it into an error with ``warnings.simplefilter("error", ikpy.IKConvergenceWarning)``, or silence it
+    with ``warnings.simplefilter("ignore", ikpy.IKConvergenceWarning)``"""
+
+
+def target_errors(chain, joints, target_frame, orientation_mode=None, no_position=False):
+    """The errors of a configuration against a target, in physical units
+
+    Returns
+    -------
+    (position_error, orientation_error)
+        The distance to the target position in meters, or None with `no_position`, and the angle in radians
+        between the targeted orientation and the reached one (the targeted axis for the "X", "Y" and "Z" modes,
+        the whole rotation for "all"), or None without orientation
+    """
+    frame = chain.forward_kinematics(joints)
+    position_error = None if no_position else float(np.linalg.norm(frame[:3, 3] - target_frame[:3, 3]))
+    if orientation_mode in ("X", "Y", "Z"):
+        column = "XYZ".index(orientation_mode)
+        reached, wanted = frame[:3, column], target_frame[:3, column]
+        cosine = np.dot(reached, wanted) / (np.linalg.norm(reached) * np.linalg.norm(wanted))
+        orientation_error = float(np.arccos(np.clip(cosine, -1, 1)))
+    elif orientation_mode == "all":
+        cosine = (np.trace(target_frame[:3, :3].T @ frame[:3, :3]) - 1) / 2
+        orientation_error = float(np.arccos(np.clip(cosine, -1, 1)))
+    else:
+        orientation_error = None
+    return position_error, orientation_error
+
+
+def not_reached(errors, max_position_error=MAX_POSITION_ERROR, max_orientation_error=MAX_ORIENTATION_ERROR):
+    """Whether the errors of :func:`target_errors` are above the tolerances (a tolerance of None is not checked)"""
+    position_error, orientation_error = errors
+    return ((position_error is not None and max_position_error is not None and position_error > max_position_error)
+            or (orientation_error is not None and max_orientation_error is not None and orientation_error > max_orientation_error))
+
+
+def convergence_message(errors, max_position_error=MAX_POSITION_ERROR, max_orientation_error=MAX_ORIENTATION_ERROR):
+    """The message of the IKConvergenceWarning: what was missed, why, and what to do"""
+    position_error, orientation_error = errors
+    missed = []
+    if position_error is not None:
+        missed.append(f"position error {position_error:.3g} m (tolerance {max_position_error:g} m)")
+    if orientation_error is not None:
+        missed.append(f"orientation error {orientation_error:.3g} rad (tolerance {max_orientation_error:g} rad)")
+    return (
+        f"The inverse kinematics did not reach the target: {', '.join(missed)}. Either the target is out of reach, "
+        "or the optimizer stopped in a local minimum. To try more starting points, give several of them: "
+        'initial_position={"points": [current_joints], "n": 15, "seed": 0} keeps the best solution, and is fast '
+        'with backend="jax". If the target may be out of reach, the returned configuration is the closest one '
+        "found. The tolerances are set with max_position_error and max_orientation_error; silence this warning with "
+        'warnings.simplefilter("ignore", ikpy.IKConvergenceWarning).')
 
 
 def _refuse_duplicate(options, keys, argument):
@@ -52,7 +119,7 @@ def resolve_optimizer_options(optimizer, optimizer_budget=None, tol=None, optimi
     options = dict(optimizer_kwargs) if optimizer_kwargs is not None else {}
 
     if "bounds" in options:
-        # The bounds come from the limits of the links, so letting them through would silently
+        # The bounds come from the limits of the joints, so letting them through would silently
         # detach the solution from the chain it is supposed to describe
         raise ValueError("The bounds are derived from the chain and cannot be overridden in optimizer_kwargs")
 
@@ -85,7 +152,7 @@ def target_error(chain, joints, target_frame, orientation_mode=None, no_position
     chain: ikpy.chain.Chain
         The chain
     joints: numpy.array
-        A configuration of the chain, one value per link
+        A configuration of the chain, one value per joint
     target_frame: numpy.array
         The 4x4 target frame
     orientation_mode: str
@@ -117,10 +184,10 @@ def target_error(chain, joints, target_frame, orientation_mode=None, no_position
 def sample_initial_positions(chain, n_samples, seed=None, around=None, radius=None, spread=None):
     """Draw starting points for the inverse kinematics, inside the joint limits
 
-    Each active link is drawn uniformly within its bounds. A revolute link without a bound on one side or both
+    Each active joint is drawn uniformly within its bounds. A revolute joint without a bound on one side or both
     is drawn within a full turn, which covers every orientation: ``[-pi, pi]``, or from its finite bound. An
-    active prismatic link always has finite bounds, see :class:`ikpy.chain.Chain`. The held links take the value
-    given in the active_links_mask, the other inactive links 0.
+    active prismatic joint always has finite bounds, see :class:`ikpy.chain.Chain`. The held joints take the value
+    given in the active_joints_mask, the other inactive joints 0.
 
     Parameters
     ----------
@@ -131,19 +198,19 @@ def sample_initial_positions(chain, n_samples, seed=None, around=None, radius=No
     seed: int or numpy.random.Generator
         Optional : the seed of the random draws, for reproducibility
     around: numpy.array
-        Deprecated : a configuration whose values the inactive links take. Give the value of the held links in
-        the active_links_mask instead. With `radius`, the active links are drawn within
+        Deprecated : a configuration whose values the inactive joints take. Give the value of the held joints in
+        the active_joints_mask instead. With `radius`, the active joints are drawn within
         ``[around - radius, around + radius]``, clipped to their bounds
     radius: float
         Deprecated : see `around`
     spread: float
-        Deprecated : with `around` or `radius`, the half-width of the range of a link without a bound, ``pi`` by
+        Deprecated : with `around` or `radius`, the half-width of the range of a joint without a bound, ``pi`` by
         default
 
     Returns
     -------
     numpy.array
-        The starting points, of shape (n_samples, n_links), each one inside the bounds of the links
+        The starting points, of shape (n_samples, n_joints), each one inside the bounds of the joints
     """
     if n_samples < 1:
         raise ValueError(f"n_samples must be at least 1, got {n_samples}")
@@ -151,19 +218,19 @@ def sample_initial_positions(chain, n_samples, seed=None, around=None, radius=No
         raise ValueError("radius needs a configuration to draw around")
     legacy = around is not None or radius is not None or spread is not None
     if legacy:
-        warnings.warn("around, radius and spread are deprecated: give the values of the held links in the active_links_mask, and the starting points to keep in initial_position", FutureWarning, stacklevel=3)
+        warnings.warn("around, radius and spread are deprecated: give the values of the held joints in the active_joints_mask, and the starting points to keep in initial_position", FutureWarning, stacklevel=3)
         if spread is None:
             spread = np.pi
     rng = np.random.default_rng(seed)
-    center = np.zeros(len(chain.links)) if around is None else np.array(around, dtype=float)
+    center = np.zeros(len(chain.joints)) if around is None else np.array(around, dtype=float)
     held = ~np.isnan(chain.fixed_values)
     center[held] = chain.fixed_values[held]
     samples = np.tile(center, (n_samples, 1))
     unbounded_prismatic = []
-    for index, (active, link) in enumerate(zip(chain.active_links_mask, chain.links)):
+    for index, (active, joint) in enumerate(zip(chain.active_joints_mask, chain.joints)):
         if not active:
             continue
-        lower, upper = link.bounds
+        lower, upper = joint.bounds
         if legacy:
             sampling_center = np.clip(center[index], lower, upper)
             if radius is not None:
@@ -176,8 +243,8 @@ def sample_initial_positions(chain, n_samples, seed=None, around=None, radius=No
         elif np.isfinite(lower) and np.isfinite(upper):
             pass
         else:
-            if link.joint_type == "prismatic":
-                unbounded_prismatic.append(link.name)
+            if joint.joint_type == "prismatic":
+                unbounded_prismatic.append(joint.name)
             if np.isfinite(lower):
                 upper = lower + 2 * np.pi
             elif np.isfinite(upper):
@@ -186,7 +253,7 @@ def sample_initial_positions(chain, n_samples, seed=None, around=None, radius=No
                 lower, upper = -np.pi, np.pi
         samples[:, index] = rng.uniform(lower, upper, n_samples)
     if unbounded_prismatic:
-        raise ValueError(f"The active prismatic links {unbounded_prismatic} have no bound on one side or both, so no range to draw starting points from: give them bounds, hold them in the active_links_mask, or give the starting points")
+        raise ValueError(f"The active prismatic joints {unbounded_prismatic} have no bound on one side or both, so no range to draw starting points from: give them bounds, hold them in the active_joints_mask, or give the starting points")
     return samples
 
 
@@ -196,11 +263,11 @@ def strictly_inside_bounds(x0, bounds, margin=1e-3):
     Parameters
     ----------
     x0: numpy.array
-        The starting point, one value per active link
+        The starting point, one value per active joint
     bounds: numpy.array
-        The bounds of the active links, of shape (n_links, 2)
+        The bounds of the active joints, of shape (n_joints, 2)
     margin: float
-        The distance kept from each finite bound, shrunk when the range of a link is narrower
+        The distance kept from each finite bound, shrunk when the range of a joint is narrower
 
     Returns
     -------
@@ -224,7 +291,7 @@ def strictly_inside_bounds(x0, bounds, margin=1e-3):
     high = np.where(np.isfinite(upper), upper - margins, np.inf)
     outside = (x0 < lower) | (x0 > upper)
     if np.any(outside):
-        warnings.warn(f"The initial position is outside the bounds of the links {np.flatnonzero(outside).tolist()}: it is clipped to the bounds")
+        warnings.warn(f"The initial position is outside the bounds of the joints {np.flatnonzero(outside).tolist()}: it is clipped to the bounds")
     return np.clip(x0, low, high)
 
 
@@ -269,6 +336,7 @@ def inverse_kinematic_optimization(chain, target_frame, starting_nodes_angles, r
         Deprecated and ignored: it never named a real stopping criterion. Use `optimizer_budget`.
     orientation_mode: str
         Orientation to target. Choices:
+
         * None: No orientation
         * "X": Target the X axis
         * "Y": Target the Y axis
@@ -278,6 +346,7 @@ def inverse_kinematic_optimization(chain, target_frame, starting_nodes_angles, r
         Do not optimize against position
     optimizer: str
         The optimizer to use. Choices:
+
         * "least_squares": Use scipy.optimize.least_squares (the default)
         * "scalar": Use scipy.optimize.minimize (the default prior to IKPy 3.3)
     optimizer_budget: int
@@ -303,82 +372,41 @@ def inverse_kinematic_optimization(chain, target_frame, starting_nodes_angles, r
     if optimizer not in ["least_squares", "scalar"]:
         raise ValueError(f"Unknown solver: {optimizer}")
 
-    # Begin with the position
-    target = target_frame[:3, -1]
+    if orientation_mode not in (None, "X", "Y", "Z", "all"):
+        raise ValueError(f"Unknown orientation mode: {orientation_mode}")
+    if orientation_mode is None and no_position:
+        raise ValueError("Unable to optimize against neither position or orientation")
 
-    # Initial function call when optimizing
-    def optimize_basis(x):
-        # y = np.append(starting_nodes_angles[:chain.first_active_joint], x)
-        y = chain.active_to_full(x, starting_nodes_angles)
-        fk = chain.forward_kinematics(y)
-
-        return fk
-
-    # Compute error to target
-    def optimize_target_function(fk):
-        target_error = (fk[:3, -1] - target)
-
-        # We need to return the fk, it will be used in a later function
-        # This way, we don't have to recompute it
-        return target_error
-
-    if orientation_mode is None:
-        if no_position:
-            raise ValueError("Unable to optimize against neither position or orientation")
-
-        else:
-            def optimize_function(x):
-                fk = optimize_basis(x)
-                target_error = optimize_target_function(fk)
-                return target_error
+    # The residuals are the position error (3,), then the orientation error: one axis (3,) or the whole
+    # rotation (9,), weighted by ORIENTATION_COEFF. Both are linear in the end effector frame, so their
+    # derivatives are read in the derivatives of the frame
+    if orientation_mode in ("X", "Y", "Z"):
+        orientation_slice = (slice(0, 3), "XYZ".index(orientation_mode))
+    elif orientation_mode == "all":
+        orientation_slice = (slice(0, 3), slice(0, 3))
     else:
-        # Only get the first orientation vector
-        if orientation_mode == "X":
-            target_orientation = target_frame[:3, 0]
+        orientation_slice = None
 
-            def get_orientation(fk):
-                return fk[:3, 0]
-
-        elif orientation_mode == "Y":
-            target_orientation = target_frame[:3, 1]
-
-            def get_orientation(fk):
-                return fk[:3, 1]
-
-        elif orientation_mode == "Z":
-            target_orientation = target_frame[:3, 2]
-
-            def get_orientation(fk):
-                return fk[:3, 2]
-
-        elif orientation_mode == "all":
-            target_orientation = target_frame[:3, :3]
-
-            def get_orientation(fk):
-                return fk[:3, :3]
-        else:
-            raise ValueError(f"Unknown orientation mode: {orientation_mode}")
-
+    def residuals_of(frame):
+        """The residuals of a frame, or of a stack of frames (..., 4, 4) for their derivatives"""
+        errors = []
         if not no_position:
-            def optimize_function(x):
-                # Note: This function casts x into a np.float64 array, to have good precision in the computation of the gradients
-                fk = optimize_basis(x)
+            errors.append(frame[..., :3, 3])
+        if orientation_slice is not None:
+            errors.append(ORIENTATION_COEFF * frame[(...,) + orientation_slice].reshape(frame.shape[:-2] + (-1,)))
+        return np.concatenate(errors, axis=-1)
 
-                target_error = optimize_target_function(fk)
-                orientation_error = (get_orientation(fk) - target_orientation).ravel()
+    target_residuals = residuals_of(np.asarray(target_frame, dtype=float))
 
-                # Put more pressure on optimizing the distance to target, to avoid being stuck in a local minimum where the orientation is perfectly reached, but the target is nowhere to be reached
-                total_error = np.concatenate([target_error, ORIENTATION_COEFF * orientation_error])
+    if starting_nodes_angles is None:
+        raise ValueError("starting_nodes_angles must be specified")
 
-                return total_error
-        else:
-            def optimize_function(x):
-                fk = optimize_basis(x)
+    def optimize_function(x):
+        return residuals_of(chain.forward_kinematics(chain.active_to_full(x, starting_nodes_angles))) - target_residuals
 
-                orientation_error = (get_orientation(fk) - target_orientation).ravel()
-                total_error = orientation_error
-
-                return total_error
+    def optimize_jacobian(x):
+        _, derivatives = chain._forward_kinematics_and_jacobian(chain.active_to_full(x, starting_nodes_angles))
+        return residuals_of(derivatives).T
 
     if starting_nodes_angles is None:
         raise ValueError("starting_nodes_angles must be specified")
@@ -392,11 +420,15 @@ def inverse_kinematic_optimization(chain, target_frame, starting_nodes_angles, r
         # Separate residuals: adding the penalty to each component of the error would bias the solution
         def optimize_total(x):
             return np.concatenate([optimize_function(x), joint_motion_weight * (x - starting_active_angles)])
+
+        def optimize_total_jacobian(x):
+            return np.concatenate([optimize_jacobian(x), joint_motion_weight * np.eye(len(x))])
     else:
         optimize_total = optimize_function
+        optimize_total_jacobian = optimize_jacobian
 
     # Compute bounds
-    real_bounds = [link.bounds for link in chain.links]
+    real_bounds = [joint.bounds for joint in chain.joints]
     # real_bounds = real_bounds[chain.first_active_joint:]
     real_bounds = chain.active_from_full(real_bounds)
 
@@ -423,6 +455,10 @@ def inverse_kinematic_optimization(chain, target_frame, starting_nodes_angles, r
     elif optimizer == "least_squares":
         # We need to unzip the bounds
         real_bounds = np.moveaxis(real_bounds, -1, 0)
+        # The exact jacobian, from the precomputed derivatives of the joints, rather than finite differences
+        # (which remain for the custom joints, subclasses of BaseJoint that are not a Joint)
+        if chain._all_precomputed():
+            optimizer_options.setdefault("jac", optimize_total_jacobian)
         res = scipy.optimize.least_squares(optimize_total, x0, bounds=real_bounds, **optimizer_options)
 
     if res.status != -1:

@@ -25,7 +25,7 @@ class Mock(MagicMock):
     def __getattr__(cls, name):
             return MagicMock()
 
-MOCK_MODULES = ['numpy', 'sympy', 'scipy', 'scipy.optimize', 'matplotlib', 'matplotlib.animation', 'matplotlib.pyplot', 'jax', 'jax.numpy']
+MOCK_MODULES = ['numpy', 'scipy', 'scipy.optimize', 'matplotlib', 'matplotlib.animation', 'matplotlib.pyplot', 'jax', 'jax.numpy']
 sys.modules.update((mod_name, Mock()) for mod_name in MOCK_MODULES)
 
 
@@ -35,7 +35,6 @@ on_rtd = os.environ.get('READTHEDOCS', None) == 'True'
 if not on_rtd:  # only import and set the theme if we're building docs locally
     import sphinx_rtd_theme
     html_theme = 'sphinx_rtd_theme'
-    html_theme_path = [sphinx_rtd_theme.get_html_theme_path()]
 
 # If extensions (or modules to document with autodoc) are in another directory,
 # add these directories to sys.path here. If the directory is relative to the
@@ -78,7 +77,7 @@ master_doc = 'index'
 
 # General information about the project.
 project = 'ikpy'
-copyright = '2015-2020, Pierre Manceron'
+copyright = '2015-2026, Pierre Manceron'
 author = 'Pierre Manceron'
 
 # The version info for the project you're documenting, acts as replacement for
@@ -97,7 +96,7 @@ release = version
 #
 # This is also used if you do content translation via gettext catalogs.
 # Usually you set "language" from the command line for these cases.
-language = None
+language = 'en'
 
 # There are two options for replacing |today|: either, you set today to some
 # non-false value, then it is used:
@@ -170,7 +169,7 @@ todo_include_todos = True
 # Add any paths that contain custom static files (such as style sheets) here,
 # relative to this directory. They are copied after the builtin static files,
 # so a file named "default.css" will overwrite the builtin "default.css".
-html_static_path = ['_static']
+html_static_path = []
 
 # Add any extra paths that contain custom files (such as robots.txt or
 # .htaccess) here, relative to this directory. These files are copied
@@ -320,3 +319,6 @@ texinfo_documents = [
 # Example configuration for intersphinx: refer to the Python standard library.
 intersphinx_mapping = {'python': ('https://docs.python.org/3', None), 'numpy': ('https://numpy.org/doc/stable/', None)}
 autodoc_member_order = 'bysource'
+
+# numpy is mocked, so the type hints would render as the reprs of MagicMock: the docstrings give the types
+autodoc_typehints = 'none'

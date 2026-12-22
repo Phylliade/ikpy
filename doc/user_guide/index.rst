@@ -16,3 +16,4 @@ Live versions of several examples are available as notebooks in the
    inverse_kinematics
    orientation
    plotting
+   migrating_to_5

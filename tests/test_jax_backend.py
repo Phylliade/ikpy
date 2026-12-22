@@ -19,12 +19,10 @@ def simple_chain():
     """Create a simple chain for testing"""
     return chain.Chain.from_urdf_file(
         "../resources/poppy_torso/poppy_torso.URDF",
-        base_elements=[
-            "base", "abs_z", "spine", "bust_y", "bust_motors", "bust_x",
-            "chest", "r_shoulder_y"
-        ],
-        last_link_vector=[0, 0.18, 0],
-        active_links_mask=[
+        base="base",
+        tip="r_elbow_y",
+        tip_offset=[0, 0.18, 0],
+        active_joints_mask=[
             False, False, False, False, True, True, True, True, False
         ]
     )
@@ -35,7 +33,7 @@ class TestForwardKinematics:
 
     def test_fk_matches_numpy(self, simple_chain):
         """Test that JAX FK results match NumPy results"""
-        joints = [0.0] * len(simple_chain.links)
+        joints = [0.0] * len(simple_chain.joints)
 
         fk_numpy = simple_chain.forward_kinematics(joints, backend="numpy")
         fk_jax = simple_chain.forward_kinematics(joints, backend="jax")
@@ -44,7 +42,7 @@ class TestForwardKinematics:
 
     def test_fk_with_nonzero_joints(self, simple_chain):
         """Test FK with non-zero joint values"""
-        joints = [0.0] * len(simple_chain.links)
+        joints = [0.0] * len(simple_chain.joints)
         joints[4] = 0.5
         joints[5] = -0.3
         joints[6] = 0.8
@@ -56,7 +54,7 @@ class TestForwardKinematics:
 
     def test_fk_full_kinematics(self, simple_chain):
         """Test full kinematics mode"""
-        joints = [0.0] * len(simple_chain.links)
+        joints = [0.0] * len(simple_chain.joints)
 
         fk_full_numpy = simple_chain.forward_kinematics(joints, full_kinematics=True, backend="numpy")
         fk_full_jax = simple_chain.forward_kinematics(joints, full_kinematics=True, backend="jax")
@@ -151,55 +149,18 @@ class TestAOTCompilation:
         assert not hasattr(cache._fk_compiled, 'lower')
         assert not hasattr(cache._fk_full_compiled, 'lower')
 
-    def test_ik_variants_precompiled(self, simple_chain):
-        """Test that IK functions are pre-compiled for all orientation modes"""
+    def test_ik_compiled_on_first_use_only(self, simple_chain):
+        """The IK solver of a mode is compiled on its first use, only for that mode, then kept"""
         cache = simple_chain.jax_cache
-
-        # Expected combinations (excluding no_position=True with orient_mode=None)
-        expected_keys = [
-            (None, False),       # position only
-            ("X", False),        # position + X orientation
-            ("X", True),         # X orientation only
-            ("Y", False),        # position + Y orientation
-            ("Y", True),         # Y orientation only
-            ("Z", False),        # position + Z orientation
-            ("Z", True),         # Z orientation only
-            ("all", False),      # position + all orientation
-            ("all", True),       # all orientation only
-        ]
-
-        for key in expected_keys:
-            assert key in cache._ik_residuals, f"Missing compiled residuals for {key}"
-            assert key in cache._ik_jacobian, f"Missing compiled jacobian for {key}"
-            # Check it's a CompiledFunction (no 'lower' method)
-            assert not hasattr(cache._ik_residuals[key], 'lower')
-            assert not hasattr(cache._ik_jacobian[key], 'lower')
-
-        # The invalid combination should not exist
-        assert (None, True) not in cache._ik_residuals
-
-    def test_compilation_happens_once(self, simple_chain):
-        """Test that compilation is done once at cache creation, not on each call"""
-
-        # Force cache creation (this does the compilation)
-        cache = simple_chain.jax_cache
-
-        # Get references to compiled functions
-        fk_compiled_ref = cache._fk_compiled
-        ik_residuals_ref = cache._ik_residuals[(None, False)]
-
-        # Run multiple FK and IK calls
-        joints = [0.0] * len(simple_chain.links)
+        assert cache._lm_solvers == {}
         target = np.eye(4)
         target[:3, 3] = [-0.25, -0.05, 0.25]
-
-        for _ in range(10):
-            _ = cache.forward_kinematics(joints)
-            _ = cache.inverse_kinematics(target)
-
-        # Verify the same compiled functions are still being used
-        assert cache._fk_compiled is fk_compiled_ref
-        assert cache._ik_residuals[(None, False)] is ik_residuals_ref
+        cache.inverse_kinematics(target)
+        assert list(cache._lm_solvers) == [(None, False, False, False)]
+        solver = cache._lm_solvers[(None, False, False, False)]
+        for _ in range(5):
+            cache.inverse_kinematics(target)
+        assert cache._lm_solvers[(None, False, False, False)] is solver
 
     def test_lazy_compilation_fallback(self):
         """Test that lazy compilation works when precompile=False"""
@@ -208,12 +169,10 @@ class TestAOTCompilation:
         # Create chain with precompile=False
         lazy_chain = chain_module.Chain.from_urdf_file(
             "../resources/poppy_torso/poppy_torso.URDF",
-            base_elements=[
-                "base", "abs_z", "spine", "bust_y", "bust_motors", "bust_x",
-                "chest", "r_shoulder_y"
-            ],
-            last_link_vector=[0, 0.18, 0],
-            active_links_mask=[
+            base="base",
+            tip="r_elbow_y",
+            tip_offset=[0, 0.18, 0],
+            active_joints_mask=[
                 False, False, False, False, True, True, True, True, False
             ],
             jax_precompile=False
@@ -230,31 +189,9 @@ class TestAOTCompilation:
         assert cache._fk_full_jit is not None
 
         # FK should still work (using JIT fallback)
-        joints = [0.0] * len(lazy_chain.links)
+        joints = [0.0] * len(lazy_chain.joints)
         fk_result = lazy_chain.forward_kinematics(joints, backend="jax")
         assert fk_result.shape == (4, 4)
-
-    def test_ik_uses_precompiled_functions(self, simple_chain):
-        """Test that IK actually uses the pre-compiled functions"""
-        cache = simple_chain.jax_cache
-
-        # Get the pre-compiled function for position-only mode
-        residuals_fn = cache._ik_residuals[(None, False)]
-
-        # Run IK
-        target = np.eye(4)
-        target[:3, 3] = [-0.25, -0.05, 0.25]
-
-        result = simple_chain.inverse_kinematics(
-            target_position=[-0.25, -0.05, 0.25],
-            backend="jax"
-        )
-
-        # Verify result is valid
-        assert result.shape == (len(simple_chain.links),)
-
-        # The compiled function should still be the same object
-        assert cache._ik_residuals[(None, False)] is residuals_fn
 
     def test_ik_orientation_modes_all_work(self, simple_chain):
         """Test that IK works for all pre-compiled orientation modes"""
@@ -275,7 +212,7 @@ class TestAOTCompilation:
                 orientation_mode=orient_mode,
                 backend="jax"
             )
-            assert result.shape == (len(simple_chain.links),), f"Failed for orientation_mode={orient_mode}"
+            assert result.shape == (len(simple_chain.joints),), f"Failed for orientation_mode={orient_mode}"
 
 
 class TestPerformance:
@@ -285,7 +222,7 @@ class TestPerformance:
         """Compare FK speed between NumPy and JAX"""
         import time
 
-        joints = [0.0] * len(simple_chain.links)
+        joints = [0.0] * len(simple_chain.joints)
         joints[4] = 0.5
         joints[5] = -0.3
 
@@ -336,9 +273,10 @@ class TestTrajectoryTracking:
 
         return chain.Chain.from_urdf_file(
             urdf_path,
-            base_elements=config["elements"],
-            active_links_mask=config["active_links_mask"],
-            last_link_vector=config["last_link_vector"],
+            base="base",
+            tip="left_gripper",
+            tip_offset=config["last_link_vector"],
+            active_joints_mask=config["active_links_mask"],
             name=config["name"]
         )
 
@@ -383,7 +321,7 @@ class TestTrajectoryTracking:
         trajectory = self.generate_figure8_trajectory(center, radius, n_points)
 
         print(f"\n{'='*70}")
-        print(f"Trajectory Tracking Benchmark: Baxter ({len(baxter_chain.links)} links, 7 active joints)")
+        print(f"Trajectory Tracking Benchmark: Baxter ({len(baxter_chain.joints)} links, 7 active joints)")
         print(f"Trajectory: Figure-8 with {n_points} waypoints")
         print(f"{'='*70}")
 
@@ -551,18 +489,18 @@ class TestPortableOptimizerArguments:
 
     def test_numpy_only_arguments_no_longer_pass_unnoticed(self, simple_chain):
         """They used to be dropped in silence, which is how max_iter went unnoticed for years"""
-        with pytest.warns(UserWarning, match="joint_motion_weight"):
-            self._solve(simple_chain, joint_motion_weight=0.1)
+        with pytest.warns(UserWarning, match="optimizer"):
+            self._solve(simple_chain, optimizer="scalar")
 
 
-class TestDHLinks:
+class TestDHJoints:
     """DH links used to be dispatched to a joint type without a branch, and were evaluated as fixed links (#183)"""
 
     @pytest.fixture(params=["classic", "modified"])
     def dh_chain(self, request):
         from math import pi
 
-        from ikpy.link import DHLink, OriginLink
+        from ikpy.joint import Joint
         convention = request.param
         # UR10 table (d, a, alpha, theta); the same numbers describe another valid arm in the modified convention
         table = [
@@ -573,19 +511,19 @@ class TestDHLinks:
             (0.1147, 0.0, -pi / 2, 0.0),
             (0.0922, 0.0, 0.0, 0.0),
         ]
-        links = [DHLink(name=f"joint_{i}", d=d, a=a, alpha=alpha, theta=theta, bounds=(-2 * pi, 2 * pi), convention=convention, length=abs(a))
+        links = [Joint.from_dh(name=f"joint_{i}", d=d, a=a, alpha=alpha, theta=theta, bounds=(-2 * pi, 2 * pi), convention=convention, length=abs(a))
                  for i, (d, a, alpha, theta) in enumerate(table)]
-        return chain.Chain([OriginLink()] + links, active_links_mask=[False] + [True] * 5 + [False], name="ur10_" + convention)
+        return chain.Chain([Joint.origin()] + links, active_joints_mask=[False] + [True] * 5 + [False], name="ur10_" + convention)
 
     def test_fk_matches_numpy(self, dh_chain):
         rng = np.random.default_rng(42)
         for _ in range(5):
-            joints = rng.uniform(-np.pi, np.pi, len(dh_chain.links))
+            joints = rng.uniform(-np.pi, np.pi, len(dh_chain.joints))
             fk_numpy = dh_chain.forward_kinematics(joints, backend="numpy")
             fk_jax = dh_chain.forward_kinematics(joints, backend="jax")
             np.testing.assert_allclose(fk_jax, fk_numpy, rtol=1e-6, atol=1e-6)
             # A DH link is not a fixed link: the frame depends on the joint values
-            assert not np.allclose(fk_numpy[:3, 3], dh_chain.forward_kinematics([0] * len(dh_chain.links))[:3, 3], atol=1e-3)
+            assert not np.allclose(fk_numpy[:3, 3], dh_chain.forward_kinematics([0] * len(dh_chain.joints))[:3, 3], atol=1e-3)
 
     def test_full_kinematics_matches_numpy(self, dh_chain):
         joints = [0, 0.3, -1.2, 0.7, 0.4, -0.5, 0]
@@ -632,7 +570,7 @@ class TestMimicJoints:
     def mimic_chain(self, tmp_path):
         path = tmp_path / "mimic.urdf"
         path.write_text(MIMIC_URDF)
-        return chain.Chain.from_urdf_file(str(path), symbolic=False)
+        return chain.Chain.from_urdf_file(str(path))
 
     def test_jax_fk_derives_the_mimic_joint(self, mimic_chain):
         # The value stored for the mimicking joint (here: 99) is ignored by both backends:
@@ -660,3 +598,74 @@ class TestMimicJoints:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+class TestLMSolver:
+    """The Levenberg-Marquardt solver of the JAX backend"""
+
+    @pytest.fixture
+    def panda(self):
+        return chain.Chain.from_urdf_file("../resources/franka_panda/panda.urdf", base="panda_link0", tip="panda_hand")
+
+    def _targets(self, panda, n, seed=0):
+        rng = np.random.default_rng(seed)
+        active = np.flatnonzero(panda.active_joints_mask)
+        lower = np.array([panda.joints[i].bounds[0] for i in active])
+        upper = np.array([panda.joints[i].bounds[1] for i in active])
+        solutions = rng.uniform(lower, upper, size=(n, len(active)))
+        starts = np.clip(solutions + rng.normal(scale=0.3, size=solutions.shape), lower + 1e-3, upper - 1e-3)
+
+        def as_full(x):
+            q = np.zeros(len(panda.joints))
+            q[active] = x
+            return q
+        return [panda.forward_kinematics(as_full(x)) for x in solutions], [as_full(x) for x in starts]
+
+    @pytest.mark.parametrize("orientation_mode", [None, "Z", "all"])
+    def test_reaches_the_target_precisely(self, panda, orientation_mode):
+        targets, starts = self._targets(panda, 10)
+        for target, start in zip(targets, starts):
+            solution = panda.inverse_kinematics_frame(target, initial_position=start, orientation_mode=orientation_mode, backend="jax")
+            reached = panda.forward_kinematics(solution)
+            np.testing.assert_allclose(reached[:3, 3], target[:3, 3], atol=1e-9)
+            if orientation_mode == "all":
+                np.testing.assert_allclose(reached[:3, :3], target[:3, :3], atol=1e-9)
+
+    def test_stays_within_bounds(self, panda):
+        target = np.eye(4)
+        target[:3, 3] = [2.0, 0, 0.5]  # out of reach: the solver pushes the joints against their limits
+        solution = panda.inverse_kinematics_frame(target, backend="jax")
+        for value, link in zip(solution, panda.joints):
+            assert link.bounds[0] - 1e-12 <= value <= link.bounds[1] + 1e-12
+
+    def test_matches_numpy_solution(self, panda):
+        targets, starts = self._targets(panda, 5, seed=1)
+        for target, start in zip(targets, starts):
+            jax_solution = panda.inverse_kinematics_frame(target, initial_position=start, orientation_mode="all", backend="jax")
+            numpy_solution = panda.inverse_kinematics_frame(target, initial_position=start, orientation_mode="all")
+            np.testing.assert_allclose(panda.forward_kinematics(jax_solution), panda.forward_kinematics(numpy_solution), atol=1e-8)
+
+    def test_scipy_solver_is_still_available(self, panda):
+        targets, starts = self._targets(panda, 2, seed=2)
+        for options in ({"solver": "scipy"}, {"scipy_method": "trf"}):
+            solution = panda.inverse_kinematics_frame(targets[0], initial_position=starts[0], backend="jax", **options)
+            np.testing.assert_allclose(panda.forward_kinematics(solution)[:3, 3], targets[0][:3, 3], atol=1e-5)
+        assert panda.jax_cache._ik_residuals
+
+    def test_joint_motion_weight(self, panda):
+        """With a weight, among the configurations reaching a position the solver keeps one close to the start"""
+        targets, starts = self._targets(panda, 1, seed=3)
+        free = panda.inverse_kinematics_frame(targets[0], initial_position=starts[0], backend="jax")
+        weighted = panda.inverse_kinematics_frame(targets[0], initial_position=starts[0], backend="jax", joint_motion_weight=1e-3)
+        np.testing.assert_allclose(panda.forward_kinematics(weighted)[:3, 3], targets[0][:3, 3], atol=1e-5)
+        active = panda.active_joints_mask
+        assert np.linalg.norm((weighted - starts[0])[active]) <= np.linalg.norm((free - starts[0])[active]) + 1e-9
+
+    def test_multi_start_is_solved_at_once(self, panda):
+        targets, _ = self._targets(panda, 1, seed=4)
+        solutions = panda._inverse_kinematics_solutions_frame(targets[0], initial_position=8, orientation_mode="all", backend="jax", max_error=1e-6)
+        assert len(solutions) >= 1
+        np.testing.assert_allclose(panda.forward_kinematics(solutions[0]), targets[0], atol=1e-8)
+        assert (("all", False, False, True)) in panda.jax_cache._lm_solvers
+        best = panda.inverse_kinematics_frame(targets[0], initial_position={"n": 8, "seed": 0}, orientation_mode="all", backend="jax")
+        np.testing.assert_allclose(panda.forward_kinematics(best), targets[0], atol=1e-8)

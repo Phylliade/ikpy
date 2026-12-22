@@ -5,7 +5,7 @@
    :maxdepth: 2
 
    chain
-   link
+   joint
    selection
    inverse_kinematics
    jax_backend

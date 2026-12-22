@@ -1,7 +1,9 @@
 """
-.. module:: jax_backend
-This module implements JAX-based forward and inverse kinematics.
-JAX enables automatic differentiation and JIT compilation for faster computation.
+This module implements JAX-based forward and inverse kinematics, used by the chains with ``backend="jax"``.
+JAX enables automatic differentiation and JIT compilation for faster computation. The inverse kinematics are solved
+by a Levenberg-Marquardt written in JAX (:func:`lm_solve`), compiled in one piece and batched over the starting
+points of a multi-start; scipy's least_squares with the JAX jacobian remains available (``solver="scipy"``, selected
+too by ``optimizer_kwargs`` or a ``scipy_*`` option). See :class:`JaxKinematicsCache`.
 """
 import warnings
 from functools import partial
@@ -11,7 +13,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from ikpy.inverse_kinematics import resolve_optimizer_options, strictly_inside_bounds
-from ikpy.utils import jax_geometry as geom
+from ikpy.joint import Joint
 
 # Check if JAX is available
 JAX_AVAILABLE = True
@@ -29,77 +31,23 @@ def extract_chain_parameters(chain):
     Returns
     -------
     dict
-        Dictionary containing all link parameters as JAX arrays
+        Dictionary containing all joint parameters as JAX arrays: ``coefficients``, the precomputed
+        transformations of the joints (n_joints, 4, 4, 4), see :attr:`ikpy.joint.Joint.coefficients`, and
+        the mimic relations
     """
-    n_links = len(chain.links)
-
-    # Initialize arrays
-    origin_translations = []
-    origin_orientations = []
-    rotation_axes = []
-    translation_axes = []
-    joint_types = []  # 0=origin, 1=revolute (and continuous), 2=prismatic, 3=fixed, 4=classic DH, 5=modified DH
-    dh_params = []  # (d, a, alpha, theta) of DH links, zeros otherwise
-
-    for link in chain.links:
-        if link.__class__.__name__ == "OriginLink":
-            origin_translations.append([0.0, 0.0, 0.0])
-            origin_orientations.append([0.0, 0.0, 0.0])
-            rotation_axes.append([0.0, 0.0, 1.0])
-            translation_axes.append([0.0, 0.0, 0.0])
-            joint_types.append(0)  # Origin link
-            dh_params.append([0.0, 0.0, 0.0, 0.0])
-        elif link.__class__.__name__ == "URDFLink":
-            dh_params.append([0.0, 0.0, 0.0, 0.0])
-            origin_translations.append(link.origin_translation.tolist())
-            origin_orientations.append(link.origin_orientation.tolist())
-
-            if link.has_rotation and link.rotation is not None:
-                rotation_axes.append(link.rotation.tolist())
-            else:
-                rotation_axes.append([0.0, 0.0, 1.0])
-
-            if link.has_translation and link.translation is not None:
-                translation_axes.append(link.translation.tolist())
-            else:
-                translation_axes.append([0.0, 0.0, 0.0])
-
-            if link.joint_type in ("revolute", "continuous"):
-                joint_types.append(1)
-            elif link.joint_type == "prismatic":
-                joint_types.append(2)
-            else:  # fixed
-                joint_types.append(3)
-        elif link.__class__.__name__ == "DHLink":
-            # The frame of a DH link is a function of its four parameters only
-            origin_translations.append([0.0, 0.0, 0.0])
-            origin_orientations.append([0.0, 0.0, 0.0])
-            rotation_axes.append([0.0, 0.0, 1.0])
-            translation_axes.append([0.0, 0.0, 0.0])
-            dh_params.append([float(link.d), float(link.a), float(link.alpha), float(link.theta)])
-            convention = getattr(link, "convention", "classic")
-            if convention == "classic":
-                joint_types.append(4)
-            elif convention == "modified":
-                joint_types.append(5)
-            else:
-                raise ValueError(f"Unknown DH convention: {convention}")
-        else:
-            raise ValueError(f"Unknown link type: {link.__class__.__name__}")
-
     # Mimic relations, in dependency order (a master always comes before
     # the joints mimicking it): the joint at dep_indices[i] takes the value
     # dep_multipliers[i] * joints[dep_masters[i]] + dep_offsets[i]
     mimic_dependencies = chain.mimic_dependencies
 
+    others = [joint.name for joint in chain.joints if not isinstance(joint, Joint)]
+    if others:
+        raise ValueError(f"The JAX backend only knows the joints of the class ikpy.joint.Joint (built from a URDF, Joint.from_dh, Joint.origin...): "
+                         f"{others} are not. Build them as a Joint, or use the numpy backend")
+
     return {
-        'origin_translations': jnp.array(origin_translations),
-        'origin_orientations': jnp.array(origin_orientations),
-        'rotation_axes': jnp.array(rotation_axes),
-        'translation_axes': jnp.array(translation_axes),
-        'joint_types': jnp.array(joint_types, dtype=jnp.int32),
-        'dh_params': jnp.array(dh_params),
-        'n_links': n_links,
+        'coefficients': jnp.array(chain._coefficients()),
+        'n_joints': len(chain.joints),
         'dep_indices': jnp.array([dep[0] for dep in mimic_dependencies], dtype=jnp.int32),
         'dep_masters': jnp.array([dep[1] for dep in mimic_dependencies], dtype=jnp.int32),
         'dep_multipliers': jnp.array([dep[2] for dep in mimic_dependencies]),
@@ -114,7 +62,7 @@ def apply_mimic_relations(joints, chain_params):
     Parameters
     ----------
     joints: jnp.ndarray
-        Joint parameters (n_links,)
+        Joint parameters (n_joints,)
     chain_params: dict
         Chain parameters extracted by extract_chain_parameters
 
@@ -137,63 +85,16 @@ def apply_mimic_relations(joints, chain_params):
     return jax.lax.fori_loop(0, chain_params['dep_indices'].shape[0], body_fn, joints)
 
 
-def compute_single_link_matrix(origin_translation, origin_orientation, rotation_axis,
-                               translation_axis, dh_params, joint_type, joint_param):
-    """
-    Compute a single link's transformation matrix.
+def joint_frames_jax(joints, chain_params):
+    """The frame of each joint relative to the previous one: (n_joints, 4, 4)
 
-    Parameters
-    ----------
-    origin_translation: jnp.ndarray (3,)
-    origin_orientation: jnp.ndarray (3,)
-    rotation_axis: jnp.ndarray (3,)
-    translation_axis: jnp.ndarray (3,)
-    dh_params: jnp.ndarray (4,)
-        (d, a, alpha, theta) for a DH link, ignored otherwise
-    joint_type: int
-        0=origin, 1=revolute, 2=prismatic, 3=fixed, 4=classic DH, 5=modified DH
-    joint_param: float
-        The joint parameter (angle for revolute and DH, displacement for prismatic)
+    Every joint is ``W[0] + q W[1] + sin(q) W[2] + cos(q) W[3]``, computed for all the joints at once."""
+    basis = jnp.stack([jnp.ones_like(joints), joints, jnp.sin(joints), jnp.cos(joints)], axis=1)
+    return jnp.einsum("nk,nkij->nij", basis, chain_params['coefficients'].astype(joints.dtype))
 
-    Returns
-    -------
-    jnp.ndarray (4, 4)
-        The transformation matrix
-    """
-    # Origin link - identity
-    def origin_link(_):
-        return jnp.eye(4)
 
-    # Revolute joint
-    def revolute_link(theta):
-        return geom.compute_link_frame_matrix_revolute(
-            origin_translation, origin_orientation, rotation_axis, theta
-        )
-
-    # Prismatic joint
-    def prismatic_link(mu):
-        return geom.compute_link_frame_matrix_prismatic(
-            origin_translation, origin_orientation, translation_axis, mu
-        )
-
-    # Fixed joint
-    def fixed_link(_):
-        return geom.compute_link_frame_matrix_fixed(origin_translation, origin_orientation)
-
-    # Denavit-Hartenberg links
-    def dh_classic_link(theta):
-        return geom.compute_link_frame_matrix_dh_classic(dh_params, theta)
-
-    def dh_modified_link(theta):
-        return geom.compute_link_frame_matrix_dh_modified(dh_params, theta)
-
-    # Use lax.switch for conditional selection (JIT-compatible)
-    # Note: lax.switch clamps the index into range, so every joint type must have its branch here
-    return jax.lax.switch(
-        joint_type,
-        [origin_link, revolute_link, prismatic_link, fixed_link, dh_classic_link, dh_modified_link],
-        joint_param
-    )
+# Above this number of joints, the product of the frames is a loop rather than unrolled at compilation
+_UNROLL_MAX_JOINTS = 64
 
 
 def forward_kinematics_jax(joints, chain_params):
@@ -203,7 +104,7 @@ def forward_kinematics_jax(joints, chain_params):
     Parameters
     ----------
     joints: jnp.ndarray
-        Joint parameters (n_links,)
+        Joint parameters (n_joints,)
     chain_params: dict
         Chain parameters extracted by extract_chain_parameters
 
@@ -213,66 +114,127 @@ def forward_kinematics_jax(joints, chain_params):
         The end-effector transformation matrix
     """
     joints = apply_mimic_relations(joints, chain_params)
-    frame_matrix = jnp.eye(4)
-
-    def body_fn(i, frame_matrix):
-        link_matrix = compute_single_link_matrix(
-            chain_params['origin_translations'][i],
-            chain_params['origin_orientations'][i],
-            chain_params['rotation_axes'][i],
-            chain_params['translation_axes'][i],
-            chain_params['dh_params'][i],
-            chain_params['joint_types'][i],
-            joints[i]
-        )
-        return jnp.dot(frame_matrix, link_matrix)
-
-    frame_matrix = jax.lax.fori_loop(0, chain_params['n_links'], body_fn, frame_matrix)
-    return frame_matrix
+    frames = joint_frames_jax(joints, chain_params)
+    n_joints = chain_params['n_joints']
+    if n_joints <= _UNROLL_MAX_JOINTS:
+        frame_matrix = frames[0]
+        for i in range(1, n_joints):
+            frame_matrix = frame_matrix @ frames[i]
+        return frame_matrix
+    return jax.lax.fori_loop(1, n_joints, lambda i, frame: frame @ frames[i], frames[0])
 
 
 def forward_kinematics_full_jax(joints, chain_params):
     """
-    Compute forward kinematics for all links using JAX.
+    Compute forward kinematics for all joints using JAX.
 
     Parameters
     ----------
     joints: jnp.ndarray
-        Joint parameters (n_links,)
+        Joint parameters (n_joints,)
     chain_params: dict
         Chain parameters extracted by extract_chain_parameters
 
     Returns
     -------
-    jnp.ndarray (n_links, 4, 4)
-        Transformation matrices for all links
+    jnp.ndarray (n_joints, 4, 4)
+        Transformation matrices for all joints
     """
     joints = apply_mimic_relations(joints, chain_params)
+    frames = joint_frames_jax(joints, chain_params)
+    # The frame of joint i is frames[0] @ ... @ frames[i]: a prefix product, in about log2(n_joints) steps
+    return jax.lax.associative_scan(jnp.matmul, frames)
 
-    def scan_fn(frame_matrix, link_idx):
-        link_matrix = compute_single_link_matrix(
-            chain_params['origin_translations'][link_idx],
-            chain_params['origin_orientations'][link_idx],
-            chain_params['rotation_axes'][link_idx],
-            chain_params['translation_axes'][link_idx],
-            chain_params['dh_params'][link_idx],
-            chain_params['joint_types'][link_idx],
-            joints[link_idx]
-        )
-        new_frame = jnp.dot(frame_matrix, link_matrix)
-        return new_frame, new_frame
 
-    _, all_frames = jax.lax.scan(scan_fn, jnp.eye(4), jnp.arange(chain_params['n_links']))
-    return all_frames
+def _lm_step(x, lam, cost, residuals, jacobian, cost_fn, lower, upper, ftol, xtol):
+    """One iteration of Levenberg-Marquardt with bounds
+
+    The joints at a bound that the gradient pushes beyond it are taken out of the system (active set), and the
+    step is projected on the bounds. Returns (x, lam, cost, done)."""
+    eps = jnp.finfo(x.dtype).eps
+    g = jacobian.T @ residuals
+    H = jacobian.T @ jacobian
+    blocked = ((x <= lower) & (g > 0)) | ((x >= upper) & (g < 0))
+    free = ~blocked
+    both_free = free[:, None] & free[None, :]
+    H_free = jnp.where(both_free, H, 0.0)
+    g_free = jnp.where(free, g, 0.0)
+    # Marquardt damping, scaled by the diagonal; the blocked joints get a unit diagonal and no gradient
+    A = H_free + jnp.diag(lam * (jnp.diag(H_free) + eps) + jnp.where(free, 0.0, 1.0))
+    dx = -jnp.linalg.solve(A, g_free)
+    x_new = jnp.clip(x + dx, lower, upper)
+    cost_new = cost_fn(x_new)
+    better = cost_new < cost
+    step = jnp.linalg.norm(x_new - x)
+    done = (
+        (cost < eps ** 2)
+        | (jnp.max(jnp.abs(g_free)) < eps)
+        | (better & (step < xtol * (xtol + jnp.linalg.norm(x))))
+        | (better & (cost - cost_new < ftol * cost))
+        # The damping keeps growing when no step decreases the cost anymore
+        | (lam >= 1e12)
+    )
+    x = jnp.where(better, x_new, x)
+    cost = jnp.where(better, cost_new, cost)
+    lam = jnp.where(better, jnp.maximum(lam / 3, 1e-12), jnp.minimum(lam * 4, 1e12))
+    return x, lam, cost, done
+
+
+def lm_solve(residual_fn, x0, lower, upper, max_iter=200, ftol=1e-12, xtol=1e-12):
+    """Levenberg-Marquardt with bounds, entirely in JAX: compiled in one piece, and vectorizable with vmap
+
+    Parameters
+    ----------
+    residual_fn: callable
+        x -> residuals, the vector whose squared norm is minimized
+    x0: jnp.ndarray
+        The starting point
+    lower, upper: jnp.ndarray
+        The bounds of x
+    max_iter: int
+        The maximum number of iterations
+    ftol, xtol: float
+        Stop when an iteration decreases the cost by less than ``ftol * cost``, or moves x by less than
+        ``xtol * (xtol + |x|)``. Both are floored at the precision of the dtype
+
+    Returns
+    -------
+    (x, cost, iterations)
+    """
+    eps = jnp.finfo(x0.dtype).eps
+    ftol = jnp.maximum(ftol, 10 * eps)
+    xtol = jnp.maximum(xtol, 10 * eps)
+
+    def cost_fn(x):
+        r = residual_fn(x)
+        return r @ r
+
+    def cond(state):
+        return (state[3] < max_iter) & ~state[4]
+
+    def body(state):
+        x, lam, cost, iteration, _ = state
+        residuals = residual_fn(x)
+        jacobian = jax.jacfwd(residual_fn)(x)
+        x, lam, cost, done = _lm_step(x, lam, cost, residuals, jacobian, cost_fn, lower, upper, ftol, xtol)
+        return x, lam, cost, iteration + 1, done
+
+    x0 = jnp.clip(x0, lower, upper)
+    state = (x0, jnp.asarray(1e-3, x0.dtype), cost_fn(x0), 0, jnp.asarray(False))
+    x, _, cost, iterations, _ = jax.lax.while_loop(cond, body, state)
+    return x, cost, iterations
 
 
 class JaxKinematicsCache:
     """
     Cache for JAX kinematics computations.
-    Stores AOT-compiled functions for a specific chain configuration.
+    Stores the compiled functions of a specific chain configuration, compiled once and then reused.
 
-    Uses JAX's lower/compile API for explicit ahead-of-time compilation,
-    ensuring compilation happens exactly once at cache creation time.
+    The forward kinematics are compiled ahead of time (JAX's lower/compile API) when the cache is created, i.e.
+    when the JAX backend of a chain is first used, or on their first call with ``precompile=False``. The inverse
+    kinematics are compiled on their first call, separately for each mode: the orientation mode (and
+    ``no_position``), whether `joint_motion_weight` is given, a single start or a batched multi-start, and the
+    scipy solver. Each new mode thus takes a compilation on its first use, then runs compiled.
     """
 
     def __init__(self, chain, precompile=True):
@@ -284,14 +246,15 @@ class JaxKinematicsCache:
         chain: ikpy.chain.Chain
             The kinematic chain
         precompile: bool
-            If True, compile JAX functions immediately using AOT compilation (slower init, faster first call).
-            If False, compile lazily on first call (faster init, slower first call).
+            If True, compile the forward kinematics immediately using AOT compilation (slower init, faster first
+            call). If False, compile them lazily on first call. The inverse kinematics are always compiled on first
+            use, for the mode in use only.
         """
         self.chain = chain
         self.chain_params = extract_chain_parameters(chain)
-        self.active_links_mask = jnp.array(chain.active_links_mask)
-        self.active_indices = jnp.where(self.active_links_mask)[0]
-        self.n_active = int(jnp.sum(self.active_links_mask))
+        self.active_joints_mask = jnp.array(chain.active_joints_mask)
+        self.active_indices = jnp.where(self.active_joints_mask)[0]
+        self.n_active = int(jnp.sum(self.active_joints_mask))
         self._precompile = precompile
 
         # Determine dtype based on JAX configuration
@@ -303,10 +266,10 @@ class JaxKinematicsCache:
         self._dtype = jnp.float64 if self._use_float64 else jnp.float32
 
         # Store bounds
-        bounds_list = [link.bounds for link in chain.links]
+        bounds_list = [joint.bounds for joint in chain.joints]
         lower_bounds = []
         upper_bounds = []
-        for mask, bounds in zip(chain.active_links_mask, bounds_list):
+        for mask, bounds in zip(chain.active_joints_mask, bounds_list):
             if mask:
                 lower_bounds.append(bounds[0] if np.isfinite(bounds[0]) else -np.pi * 2)
                 upper_bounds.append(bounds[1] if np.isfinite(bounds[1]) else np.pi * 2)
@@ -318,23 +281,25 @@ class JaxKinematicsCache:
         self._fk_full_fn = partial(forward_kinematics_full_jax, chain_params=self.chain_params)
 
         # Dummy inputs for AOT compilation
-        self._dummy_joints = jnp.zeros(self.chain_params['n_links'], dtype=self._dtype)
+        self._dummy_joints = jnp.zeros(self.chain_params['n_joints'], dtype=self._dtype)
 
         if precompile:
             # AOT compilation using lower/compile
             self._fk_compiled = jax.jit(self._fk_fn).lower(self._dummy_joints).compile()
             self._fk_full_compiled = jax.jit(self._fk_full_fn).lower(self._dummy_joints).compile()
 
-            # Compile IK functions for all orientation modes
-            self._compile_ik_functions()
         else:
             # Lazy JIT compilation (fallback)
             self._fk_compiled = None
             self._fk_full_compiled = None
             self._fk_jit = jax.jit(self._fk_fn)
             self._fk_full_jit = jax.jit(self._fk_full_fn)
-            self._ik_residuals = {}
-            self._ik_jacobian = {}
+
+        # The inverse kinematics are compiled on first use, for the mode in use only: (orientation_mode,
+        # no_position, weighted, batched) -> compiled LM solver. The scipy solver has its own functions
+        self._lm_solvers = {}
+        self._ik_residuals = {}
+        self._ik_jacobian = {}
 
     def _create_residual_function(self, orientation_mode, no_position):
         """
@@ -388,40 +353,6 @@ class JaxKinematicsCache:
 
         return compute_residuals
 
-    def _compile_ik_functions(self):
-        """
-        Pre-compile IK residual and Jacobian functions for all orientation mode combinations.
-        This ensures compilation happens only once at cache creation time using AOT compilation.
-        """
-        # Dummy inputs for compilation
-        dummy_active = jnp.zeros(self.n_active, dtype=self._dtype)
-        dummy_target = jnp.eye(4, dtype=self._dtype)
-        dummy_initial = jnp.zeros(self.chain_params['n_links'], dtype=self._dtype)
-
-        self._ik_residuals = {}  # AOT compiled residuals
-        self._ik_jacobian = {}   # AOT compiled jacobian
-
-        # Compile for each orientation mode and position flag combination
-        for orient_mode in [None, "X", "Y", "Z", "all"]:
-            for no_pos in [False, True]:
-                # Skip invalid combination (no position and no orientation)
-                if no_pos and orient_mode is None:
-                    continue
-
-                key = (orient_mode, no_pos)
-
-                # Compile residuals and jacobian for scipy least_squares
-                residual_fn = self._create_residual_function(orient_mode, no_pos)
-                jacobian_fn = jax.jacfwd(residual_fn)  # Jacobian via forward-mode autodiff
-
-                # AOT compile both
-                self._ik_residuals[key] = jax.jit(residual_fn).lower(
-                    dummy_active, dummy_target, dummy_initial
-                ).compile()
-                self._ik_jacobian[key] = jax.jit(jacobian_fn).lower(
-                    dummy_active, dummy_target, dummy_initial
-                ).compile()
-
     def forward_kinematics(self, joints, full_kinematics=False):
         """
         Compute forward kinematics using pre-compiled functions.
@@ -445,7 +376,7 @@ class JaxKinematicsCache:
                 result = self._fk_full_compiled(joints)
             else:
                 result = self._fk_full_jit(joints)
-            return [np.array(result[i]) for i in range(self.chain_params['n_links'])]
+            return [np.array(result[i]) for i in range(self.chain_params['n_joints'])]
         else:
             if self._fk_compiled is not None:
                 return np.array(self._fk_compiled(joints))
@@ -460,18 +391,79 @@ class JaxKinematicsCache:
 
     def active_from_full(self, joints):
         """Extract active joints from full joint array"""
-        return jnp.array(joints, dtype=self._dtype)[self.active_links_mask]
+        return jnp.array(joints, dtype=self._dtype)[self.active_joints_mask]
+
+    # The defaults of the scipy solver, used when an argument is not given
+    _SCIPY_DEFAULTS = {"use_analytical_jacobian": True, "scipy_method": "trf", "scipy_x_scale": "jac",
+                       "scipy_loss": "linear", "scipy_gtol": None, "scipy_max_nfev": None,
+                       "scipy_tr_solver": None, "scipy_tr_options": None, "scipy_verbose": 0}
+
+    def _lm_solver(self, orientation_mode, no_position, weighted, batched):
+        """The compiled LM solver of a mode: (x0, target_frame, initial_position, weight, max_iter, ftol, xtol)
+        -> (x, cost, iterations), vectorized over x0 and initial_position when batched"""
+        key = (orientation_mode, no_position, weighted, batched)
+        if key not in self._lm_solvers:
+            residual_fn = self._create_residual_function(orientation_mode, no_position)
+            lower, upper = self.lower_bounds, self.upper_bounds
+            active_indices = self.active_indices
+
+            def solve(x0, target_frame, initial_position, weight, max_iter, ftol, xtol):
+                start = initial_position[active_indices]
+
+                def residuals(x):
+                    r = residual_fn(x, target_frame, initial_position)
+                    if weighted:
+                        # Separate residuals: adding the penalty to each component of the error would bias the solution
+                        r = jnp.concatenate([r, weight * (x - start)])
+                    return r
+
+                return lm_solve(residuals, x0, lower, upper, max_iter, ftol, xtol)
+
+            if batched:
+                solve = jax.vmap(solve, in_axes=(0, None, 0, None, None, None, None))
+            self._lm_solvers[key] = jax.jit(solve, static_argnums=(4,))
+        return self._lm_solvers[key]
+
+    def _lm_options(self, tol, optimizer_budget):
+        # About two evaluations per iteration: the residuals at the trial point and the jacobian
+        max_iter = 200 if optimizer_budget is None else max(1, int(optimizer_budget) // 2)
+        tol = 1e-12 if tol is None else float(tol)
+        return max_iter, tol, tol
+
+    def inverse_kinematics_starts(self, target_frame, starts, orientation_mode=None, no_position=False,
+                                  tol=None, optimizer_budget=None):
+        """Solve the inverse kinematics from several starting points at once, with the compiled LM solver
+
+        Parameters
+        ----------
+        target_frame: np.ndarray (4, 4)
+        starts: np.ndarray (n_starts, n_joints)
+            The starting points, held joints included
+        orientation_mode, no_position, tol, optimizer_budget: see :meth:`inverse_kinematics`
+
+        Returns
+        -------
+        np.ndarray (n_starts, n_joints)
+            The solution reached from each starting point
+        """
+        starts = jnp.array(starts, dtype=self._dtype)
+        x0 = jnp.stack([strictly_inside_bounds(np.array(self.active_from_full(start)), np.stack([self.lower_bounds, self.upper_bounds], axis=1)) for start in starts]).astype(self._dtype)
+        solver = self._lm_solver(orientation_mode, no_position, False, True)
+        max_iter, ftol, xtol = self._lm_options(tol, optimizer_budget)
+        x, _, _ = solver(x0, jnp.array(target_frame, dtype=self._dtype), starts, 0.0, max_iter, ftol, xtol)
+        full = starts.at[:, self.active_indices].set(x)
+        return np.array(jax.vmap(lambda joints: apply_mimic_relations(joints, self.chain_params))(full))
 
     def inverse_kinematics(self, target_frame, initial_position=None,
                            orientation_mode=None, no_position=False,
-                           tol=1e-6, optimizer_budget=None, optimizer_kwargs=None,
-                           use_analytical_jacobian=True,
-                           scipy_method='trf', scipy_x_scale='jac', scipy_loss='linear',
-                           scipy_gtol=None, scipy_max_nfev=None,
-                           scipy_tr_solver=None, scipy_tr_options=None,
-                           scipy_verbose=0):
+                           tol=None, optimizer_budget=None, optimizer_kwargs=None,
+                           solver=None, joint_motion_weight=None, **scipy_options):
         """
-        Compute inverse kinematics using scipy least_squares with JAX analytical Jacobian.
+        Compute inverse kinematics with JAX.
+
+        By default, with a Levenberg-Marquardt solver written in JAX and compiled in one piece, on first use for
+        the mode in use. The former solver, scipy's least_squares driven with the JAX jacobian, is used with
+        ``solver="scipy"``, or as soon as one of its options is given.
 
         Parameters
         ----------
@@ -484,47 +476,65 @@ class JaxKinematicsCache:
         no_position: bool
             Disable position optimization
         tol: float
-            Convergence tolerance (ftol and xtol for scipy). Means the same thing on every backend.
+            Convergence tolerance. Means the same thing on every backend. Defaults to 1e-12 for the LM solver,
+            1e-6 for the scipy solver
         optimizer_budget: int
             Approximate number of evaluations the optimizer is allowed, to trade accuracy for
             speed. Means the same thing on every backend. Replaces scipy_max_nfev.
         optimizer_kwargs: dict
-            Escape hatch for the options that have no portable equivalent, forwarded as-is to
-            :func:`scipy.optimize.least_squares`. Takes precedence over the scipy_* arguments.
-        use_analytical_jacobian: bool
-            If True (default), use JAX's analytical Jacobian.
-            If False, let scipy compute Jacobian via finite differences.
-        scipy_method: str
-            Method for scipy.optimize.least_squares: 'trf' (default), 'dogbox', or 'lm'.
-            'lm' (Levenberg-Marquardt) does not support bounds.
-        scipy_x_scale: str or array-like
-            Scaling for variables. Default is 'jac' for auto-scaling based on Jacobian,
-            which significantly improves convergence (2-4x faster on difficult targets,
-            more robust against local minima).
-        scipy_loss: str
-            Loss function: 'linear' (default), 'soft_l1', 'huber', 'cauchy', 'arctan'.
-        scipy_gtol: float
-            Tolerance for termination by the norm of the gradient. Default is 1e-8.
-        scipy_max_nfev: int
-            Deprecated, use optimizer_budget.
-            Maximum number of function evaluations. None means automatic.
-        scipy_tr_solver: str
-            Trust-region solver: 'exact' or 'lsmr'. Only for 'trf' and 'dogbox'.
-        scipy_tr_options: dict
-            Options for trust-region solver. For 'lsmr' with 'trf' method,
-            use {'regularize': True} to help with ill-conditioned Jacobians.
-        scipy_verbose: int
-            Level of algorithm's verbosity (0, 1, or 2). Useful for debugging.
+            Escape hatch for the scipy solver: forwarded as-is to :func:`scipy.optimize.least_squares`.
+            Takes precedence over the scipy_* arguments.
+        solver: str
+            "lm" (the default) or "scipy"
+        joint_motion_weight: float
+            See :func:`ikpy.inverse_kinematics.inverse_kinematic_optimization`
+        scipy_options:
+            The options of the scipy solver: use_analytical_jacobian (True), scipy_method ('trf'),
+            scipy_x_scale ('jac'), scipy_loss ('linear'), scipy_gtol, scipy_max_nfev (deprecated, use
+            optimizer_budget), scipy_tr_solver, scipy_tr_options, scipy_verbose (0)
 
         Returns
         -------
         np.ndarray
             Optimal joint positions
         """
-        import scipy.optimize
-
+        unknown = set(scipy_options) - set(self._SCIPY_DEFAULTS)
+        if unknown:
+            raise TypeError(f"Unknown arguments for the JAX inverse kinematics: {sorted(unknown)}")
+        if solver is None:
+            solver = "scipy" if (scipy_options or optimizer_kwargs) else "lm"
+        if solver not in ("lm", "scipy"):
+            raise ValueError(f"Unknown solver: {solver}. Expected 'lm' or 'scipy'")
+        if orientation_mode not in (None, "X", "Y", "Z", "all"):
+            raise ValueError(f"Unknown orientation mode: {orientation_mode}")
+        if orientation_mode is None and no_position:
+            raise ValueError("Unable to optimize against neither position or orientation")
         if initial_position is None:
-            initial_position = np.zeros(len(self.chain.links))
+            initial_position = np.zeros(len(self.chain.joints))
+
+        if solver == "scipy":
+            if joint_motion_weight is not None:
+                raise ValueError("joint_motion_weight is only supported by the 'lm' solver of the JAX backend")
+            options = dict(self._SCIPY_DEFAULTS, **scipy_options)
+            return self._inverse_kinematics_scipy(target_frame, initial_position, orientation_mode, no_position,
+                                                  1e-6 if tol is None else tol, optimizer_budget, optimizer_kwargs, **options)
+
+        initial_position_jax = jnp.array(initial_position, dtype=self._dtype)
+        bounds = np.stack([self.lower_bounds, self.upper_bounds], axis=1)
+        x0 = jnp.array(strictly_inside_bounds(np.array(self.active_from_full(initial_position_jax)), bounds), dtype=self._dtype)
+        weighted = joint_motion_weight is not None
+        solve = self._lm_solver(orientation_mode, no_position, weighted, False)
+        max_iter, ftol, xtol = self._lm_options(tol, optimizer_budget)
+        x, _, _ = solve(x0, jnp.array(target_frame, dtype=self._dtype), initial_position_jax,
+                        float(joint_motion_weight) if weighted else 0.0, max_iter, ftol, xtol)
+        return np.array(self.active_to_full(x, initial_position_jax))
+
+    def _inverse_kinematics_scipy(self, target_frame, initial_position, orientation_mode, no_position, tol,
+                                  optimizer_budget, optimizer_kwargs, use_analytical_jacobian, scipy_method,
+                                  scipy_x_scale, scipy_loss, scipy_gtol, scipy_max_nfev, scipy_tr_solver,
+                                  scipy_tr_options, scipy_verbose):
+        """scipy's least_squares, with the jacobian computed by JAX: see :meth:`inverse_kinematics`"""
+        import scipy.optimize
 
         # Convert inputs to JAX arrays
         target_frame_jax = jnp.array(target_frame, dtype=self._dtype)
@@ -541,10 +551,13 @@ class JaxKinematicsCache:
         jacobian_fn = self._ik_jacobian.get(key)
 
         if residual_fn is None or jacobian_fn is None:
-            # Fallback: compile on the fly
+            # Compiled ahead of time on first use, then kept: a compiled function is called with less overhead
+            # than a jitted one, which counts for scipy, calling them from Python at every iteration
             res_fn = self._create_residual_function(orientation_mode, no_position)
-            residual_fn = jax.jit(res_fn)
-            jacobian_fn = jax.jit(jax.jacfwd(res_fn))
+            dummy = (jnp.zeros(self.n_active, dtype=self._dtype), jnp.eye(4, dtype=self._dtype),
+                     jnp.zeros(self.chain_params['n_joints'], dtype=self._dtype))
+            residual_fn = self._ik_residuals[key] = jax.jit(res_fn).lower(*dummy).compile()
+            jacobian_fn = self._ik_jacobian[key] = jax.jit(jax.jacfwd(res_fn)).lower(*dummy).compile()
 
         # Wrapper functions for scipy (convert JAX arrays to numpy)
         def residuals_np(x):

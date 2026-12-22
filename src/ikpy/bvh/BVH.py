@@ -11,12 +11,12 @@ A BVH file has two sections:
 
 The transformation of a joint is ``T(position) . R1 . R2 . R3`` where ``position`` is its ``OFFSET``, replaced by
 the value of its position channels when it has some, and each ``Ri`` is the rotation of one of its rotation
-channels, applied in the order of the file. IKPy represents this with one link per channel: the first link of a
-joint carries the offset, each rotation channel is a revolute link about its axis, and each position channel is
-a prismatic link along its axis whose value is the displacement from the offset. The position links of a joint
-come before its rotation links, even when the file lists its position channels last. A chain with all its joint
-values at zero is therefore the rest pose of the skeleton, and the resulting chain follows the exact semantics
-of the file, whatever the rotation order of the joints.
+channels, applied in the order of the file. IKPy represents this with one joint of the chain per channel: the
+first joint of the chain made from a BVH joint carries the offset, each rotation channel is a revolute joint about
+its axis, and each position channel is a prismatic joint along its axis whose value is the displacement from the
+offset. The prismatic joints of a BVH joint come before its revolute joints, even when the file lists its position
+channels last. A chain with all its joint values at zero is therefore the rest pose of the skeleton, and the
+resulting chain follows the exact semantics of the file, whatever the rotation order of the joints.
 
 For more information on the format, see: https://research.cs.wisc.edu/graphics/Courses/cs-838-1999/Jeff/BVH.html
 """
@@ -26,8 +26,8 @@ import warnings
 import numpy as np
 
 # Ikpy imports
-from ikpy import link as lib_link
 from ikpy import logs, selection
+from ikpy.joint import Joint
 
 _AXES = {"X": [1, 0, 0], "Y": [0, 1, 0], "Z": [0, 0, 1]}
 
@@ -290,40 +290,13 @@ def _resolve_path(skeleton, base, tip):
     return path
 
 
-def _resolve_legacy_path(skeleton, base_elements):
-    """The deprecated selection: waypoints, then the first child of each joint down to a leaf"""
-    if base_elements is None or len(base_elements) == 0:
-        path = [skeleton.roots[0]]
-        stop_at_last = False
-    else:
-        base_elements = list(base_elements)
-        start = skeleton.find(base_elements[0])
-        if start is None:
-            raise ValueError(f"Joint '{base_elements[0]}' not found in the BVH file. Available joints: {[joint.name for joint in skeleton.iter_joints()]}")
-        path = [start]
-        for name in base_elements[1:]:
-            target = path[-1].find(name)
-            if target is None or target is path[-1]:
-                raise ValueError(f"Joint '{name}' is not a descendant of joint '{path[-1].name}' in the BVH file")
-            path.extend(path[-1].path_to(target)[1:])
-        stop_at_last = len(base_elements) > 1
-
-    if not stop_at_last:
-        # Follow the first child down to a leaf
-        while not path[-1].is_leaf:
-            path.append(path[-1].children[0])
-
-    logs.logger.debug(f"BVH chain: {[joint.name for joint in path]}")
-    return path
-
-
-def _chain_links(skeleton, base, tip, tip_offset, scale, legacy=None):
-    """Describe the links of a chain: a list of (name, origin_translation, axis, joint_type, channel_index, rest_value)
+def _chain_joints(skeleton, base, tip, tip_offset, scale):
+    """Describe the joints of a chain: a list of (name, origin_translation, axis, joint_type, channel_index, rest_value)
 
     rest_value is the value of the channel in the rest pose: the offset component for a position channel, 0 otherwise
     """
     specs = []
-    path = _resolve_legacy_path(skeleton, legacy[0]) if legacy is not None else _resolve_path(skeleton, base, tip)
+    path = _resolve_path(skeleton, base, tip)
     for joint in path:
         origin = joint.offset * scale
         if len(joint.channels) == 0:
@@ -348,8 +321,8 @@ def _chain_links(skeleton, base, tip, tip_offset, scale, legacy=None):
     return specs
 
 
-def get_bvh_parameters(bvh_file, base=None, tip=None, tip_offset=None, symbolic=True, scale=1.0, base_elements=None, last_link_vector=None):
-    """Return the links of the chain described by a BVH file
+def get_bvh_parameters(bvh_file, base=None, tip=None, tip_offset=None, symbolic=True, scale=1.0):
+    """Return the joints of the chain described by a BVH file
 
     Parameters
     ----------
@@ -364,29 +337,23 @@ def get_bvh_parameters(bvh_file, base=None, tip=None, tip_offset=None, symbolic=
         Optional: the translation of the tip of the chain, in the frame of its last joint. Defaults to the
         ``End Site`` of the last joint when it has one.
     symbolic: bool
-        Use symbolic matrices
+        Ignored since IKPy 5.0: the kinematics are always precomputed, without sympy
     scale: float
         A factor applied to all the lengths of the file (offsets, end sites and position channels), to convert
         them to meters: BVH files do not specify their unit, and are often in centimeters or inches.
-    base_elements: list[str]
-        Deprecated, use base and tip. Waypoints of the chain; after the last one the first child of each joint
-        is followed down to a leaf, unless two or more names are given.
-    last_link_vector: numpy.array
-        Deprecated, use tip_offset.
 
     Returns
     -------
-    list[ikpy.link.URDFLink]
-        One link per channel of each joint of the chain (the first link of a joint carries its offset), named
-        ``<joint>_<channel>`` (for example ``Hips_Zrotation``), plus a fixed link for the tip when there is one.
-        Rotation channels are revolute links (angles in radians), position channels are prismatic links whose
-        value is the displacement from the offset of the joint: all-zero joint values give the rest pose.
+    list[ikpy.joint.Joint]
+        One joint per channel of each BVH joint of the chain (the first one of a BVH joint carries its offset),
+        named ``<joint>_<channel>`` (for example ``Hips_Zrotation``), plus a fixed joint for the tip when there is
+        one. Rotation channels are revolute joints (angles in radians), position channels are prismatic joints
+        whose value is the displacement from the offset of the BVH joint: all-zero joint values give the rest pose.
     """
-    base, tip, tip_offset, legacy = selection.resolve_selection(base, tip, tip_offset, base_elements, last_link_vector)
     skeleton = parse_bvh(bvh_file)
-    links = []
-    for name, origin, axis, joint_type, _, _ in _chain_links(skeleton, base, tip, tip_offset, scale, legacy):
-        links.append(lib_link.URDFLink(
+    joints = []
+    for name, origin, axis, joint_type, _, _ in _chain_joints(skeleton, base, tip, tip_offset, scale):
+        joints.append(Joint(
             name=name,
             origin_translation=origin,
             origin_orientation=[0, 0, 0],
@@ -395,10 +362,10 @@ def get_bvh_parameters(bvh_file, base=None, tip=None, tip_offset=None, symbolic=
             use_symbolic_matrix=symbolic,
             joint_type=joint_type
         ))
-    return links
+    return joints
 
 
-def get_bvh_motion(bvh_file, base=None, tip=None, tip_offset=None, scale=1.0, base_elements=None, last_link_vector=None):
+def get_bvh_motion(bvh_file, base=None, tip=None, tip_offset=None, scale=1.0):
     """Return the motion of a BVH file as joint values of the chain built with the same parameters
 
     Parameters
@@ -407,22 +374,19 @@ def get_bvh_motion(bvh_file, base=None, tip=None, tip_offset=None, scale=1.0, ba
         The path of the BVH file
     base, tip, tip_offset, scale:
         The same arguments as the ones given to :func:`get_bvh_parameters` or :meth:`ikpy.chain.Chain.from_bvh_file`
-    base_elements, last_link_vector:
-        Deprecated, see :func:`get_bvh_parameters`
 
     Returns
     -------
     trajectory: numpy.array
-        An array of shape (n_frames, n_links) where each row can be given to ``Chain.forward_kinematics``:
+        An array of shape (n_frames, n_joints) where each row can be given to ``Chain.forward_kinematics``:
         rotation channels in radians, position channels as scaled displacements from the offset of their joint,
-        zeros for the origin link and the tip
+        zeros for the origin joint and the tip
     frame_time: float
         The duration of a frame, in seconds
     """
-    base, tip, tip_offset, legacy = selection.resolve_selection(base, tip, tip_offset, base_elements, last_link_vector)
     skeleton = parse_bvh(bvh_file)
-    specs = _chain_links(skeleton, base, tip, tip_offset, scale, legacy)
-    # One leading column for the origin link of the chain
+    specs = _chain_joints(skeleton, base, tip, tip_offset, scale)
+    # One leading column for the origin joint of the chain
     trajectory = np.zeros((skeleton.n_frames, len(specs) + 1))
     for column, (_, _, _, joint_type, channel_index, rest_value) in enumerate(specs, start=1):
         if channel_index is None:
