@@ -16,6 +16,65 @@ except ImportError:
 
 ORIENTATION_COEFF = 1.
 
+# Above these errors, the inverse kinematics warn that the target was not reached (IKConvergenceWarning)
+MAX_POSITION_ERROR = 1e-4
+MAX_ORIENTATION_ERROR = 1e-3
+
+
+class IKConvergenceWarning(UserWarning):
+    """The inverse kinematics did not reach the target: it is out of reach, or the optimizer stopped in a local
+    minimum. Turn it into an error with ``warnings.simplefilter("error", ikpy.IKConvergenceWarning)``, or silence it
+    with ``warnings.simplefilter("ignore", ikpy.IKConvergenceWarning)``"""
+
+
+def target_errors(chain, joints, target_frame, orientation_mode=None, no_position=False):
+    """The errors of a configuration against a target, in physical units
+
+    Returns
+    -------
+    (position_error, orientation_error)
+        The distance to the target position in meters, or None with `no_position`, and the angle in radians
+        between the targeted orientation and the reached one (the targeted axis for the "X", "Y" and "Z" modes,
+        the whole rotation for "all"), or None without orientation
+    """
+    frame = chain.forward_kinematics(joints)
+    position_error = None if no_position else float(np.linalg.norm(frame[:3, 3] - target_frame[:3, 3]))
+    if orientation_mode in ("X", "Y", "Z"):
+        column = "XYZ".index(orientation_mode)
+        reached, wanted = frame[:3, column], target_frame[:3, column]
+        cosine = np.dot(reached, wanted) / (np.linalg.norm(reached) * np.linalg.norm(wanted))
+        orientation_error = float(np.arccos(np.clip(cosine, -1, 1)))
+    elif orientation_mode == "all":
+        cosine = (np.trace(target_frame[:3, :3].T @ frame[:3, :3]) - 1) / 2
+        orientation_error = float(np.arccos(np.clip(cosine, -1, 1)))
+    else:
+        orientation_error = None
+    return position_error, orientation_error
+
+
+def not_reached(errors, max_position_error=MAX_POSITION_ERROR, max_orientation_error=MAX_ORIENTATION_ERROR):
+    """Whether the errors of :func:`target_errors` are above the tolerances (a tolerance of None is not checked)"""
+    position_error, orientation_error = errors
+    return ((position_error is not None and max_position_error is not None and position_error > max_position_error)
+            or (orientation_error is not None and max_orientation_error is not None and orientation_error > max_orientation_error))
+
+
+def convergence_message(errors, max_position_error=MAX_POSITION_ERROR, max_orientation_error=MAX_ORIENTATION_ERROR):
+    """The message of the IKConvergenceWarning: what was missed, why, and what to do"""
+    position_error, orientation_error = errors
+    missed = []
+    if position_error is not None:
+        missed.append(f"position error {position_error:.3g} m (tolerance {max_position_error:g} m)")
+    if orientation_error is not None:
+        missed.append(f"orientation error {orientation_error:.3g} rad (tolerance {max_orientation_error:g} rad)")
+    return (
+        f"The inverse kinematics did not reach the target: {', '.join(missed)}. Either the target is out of reach, "
+        "or the optimizer stopped in a local minimum. To try more starting points, give several of them: "
+        'initial_position={"points": [current_joints], "n": 15, "seed": 0} keeps the best solution, and is fast '
+        'with backend="jax". If the target may be out of reach, the returned configuration is the closest one '
+        "found. The tolerances are set with max_position_error and max_orientation_error; silence this warning with "
+        'warnings.simplefilter("ignore", ikpy.IKConvergenceWarning).')
+
 
 def _refuse_duplicate(options, keys, argument):
     """Refuse to let a portable argument and its raw SciPy equivalent both set the same knob"""

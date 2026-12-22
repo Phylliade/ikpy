@@ -1,6 +1,7 @@
 from ._version import __version__
+from .inverse_kinematics import IKConvergenceWarning
 
-__all__ = ["__version__", "JAX_AVAILABLE"]
+__all__ = ["__version__", "JAX_AVAILABLE", "IKConvergenceWarning"]
 
 
 # Scarf analytics pixel - helps track library usage

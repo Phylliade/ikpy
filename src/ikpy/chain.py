@@ -428,7 +428,7 @@ class Chain:
         backend: str
             The computational backend to use: "numpy" (default) or "jax".
             The JAX backend uses automatic differentiation for gradient computation.
-        kwargs: See ikpy.inverse_kinematics.inverse_kinematic_optimization
+        kwargs: See :meth:`inverse_kinematics_frame`, max_position_error and max_orientation_error included
 
         Returns
         -------
@@ -437,6 +437,7 @@ class Chain:
         """
         ik.take_joint_motion_weight(kwargs)
         frame_target, no_position = self._target_frame(target_position, target_orientation, orientation_mode)
+        kwargs.setdefault("_warning_stacklevel", 3)
         return self.inverse_kinematics_frame(target=frame_target, orientation_mode=orientation_mode, no_position=no_position, backend=backend, **kwargs)
 
     def sample_initial_positions(self, n_samples, seed=None, around=None, radius=None):
@@ -609,7 +610,7 @@ class Chain:
             # The starting points already hold the values of the held links
             solutions = list(self.jax_cache.inverse_kinematics_starts(target, np.asarray(starts, dtype=float), **options).astype(float))
         else:
-            solutions = [np.array(self.inverse_kinematics_frame(target, initial_position=self._as_mirror(start), backend=backend, **kwargs), dtype=float)
+            solutions = [np.array(self._inverse_kinematics_frame(target, initial_position=self._as_mirror(start), backend=backend, **kwargs), dtype=float)
                          for start in starts]
         errors = [np.linalg.norm(ik.target_error(self, solution, target, orientation_mode, no_position)) for solution in solutions]
 
@@ -661,9 +662,11 @@ class Chain:
             orientation = None if target_orientations is None else target_orientations[step]
             frame, no_position = self._target_frame(position, orientation, orientation_mode)
             frames.append(frame)
+        kwargs.setdefault("_warning_stacklevel", 3)
         return self.inverse_kinematics_trajectory_frame(frames, initial_position=initial_position, orientation_mode=orientation_mode, no_position=no_position, backend=backend, **kwargs)
 
-    def inverse_kinematics_trajectory_frame(self, targets, initial_position=None, backend: str = "numpy", **kwargs):
+    def inverse_kinematics_trajectory_frame(self, targets, initial_position=None, backend: str = "numpy", max_position_error=ik.MAX_POSITION_ERROR,
+                                            max_orientation_error=ik.MAX_ORIENTATION_ERROR, **kwargs):
         """Computes the inverse kinematics along a sequence of target frames, each solution starting from the previous one
 
         Solving each target from the solution of the previous one keeps the motion continuous: the optimizer is
@@ -693,6 +696,7 @@ class Chain:
             the closest configuration, as :meth:`inverse_kinematics_frame` does; check it with
             :meth:`forward_kinematics` if needed.
         """
+        kwargs_stacklevel = kwargs.pop("_warning_stacklevel", 2)
         targets = np.asarray(targets, dtype=float)
         if targets.ndim != 3 or targets.shape[1:] != (4, 4):
             raise ValueError("targets must be an array of 4x4 transformation matrices, of shape (n_steps, 4, 4)")
@@ -708,12 +712,25 @@ class Chain:
         trajectory = np.zeros((len(targets), len(self.links)))
         previous = self._as_mirror(starts)
         for step, target in enumerate(targets):
-            trajectory[step] = self.inverse_kinematics_frame(target, initial_position=previous, backend=backend, **(first_kwargs if step == 0 else kwargs))
+            trajectory[step] = self._inverse_kinematics_frame(target, initial_position=previous, backend=backend, **(first_kwargs if step == 0 else kwargs))
             previous = self._as_mirror(trajectory[step])
+        # One warning for the whole trajectory, rather than one per step
+        errors = [ik.target_errors(self, joints, target, kwargs.get("orientation_mode"), kwargs.get("no_position", False)) for joints, target in zip(trajectory, targets)]
+        missed = [step for step, step_errors in enumerate(errors) if ik.not_reached(step_errors, max_position_error, max_orientation_error)]
+        if missed:
+            worst = max(missed, key=lambda step: ((errors[step][0] or 0) / (max_position_error or np.inf), (errors[step][1] or 0) / (max_orientation_error or np.inf)))
+            warnings.warn(f"{len(missed)} of the {len(targets)} steps of the trajectory did not reach their target (steps {missed[:10]}{'...' if len(missed) > 10 else ''}), "
+                          f"the worst one is step {worst}. " + ik.convergence_message(errors[worst], max_position_error, max_orientation_error),
+                          ik.IKConvergenceWarning, stacklevel=kwargs_stacklevel)
         return trajectory
 
-    def inverse_kinematics_frame(self, target, initial_position=None, backend: str = "numpy", **kwargs):
+    def inverse_kinematics_frame(self, target, initial_position=None, backend: str = "numpy", max_position_error=ik.MAX_POSITION_ERROR,
+                                 max_orientation_error=ik.MAX_ORIENTATION_ERROR, **kwargs):
         """Computes the inverse kinematic on the specified target
+
+        When the solution misses the target by more than `max_position_error` (meters) or `max_orientation_error`
+        (radians), an :class:`ikpy.IKConvergenceWarning` says so and explains what to do. Give None to not check a
+        tolerance.
 
         Parameters
         ----------
@@ -741,6 +758,10 @@ class Chain:
             all the starting points of a multi-start at once. See :meth:`ikpy.jax_backend.JaxKinematicsCache.inverse_kinematics`
             for its options: ``solver="scipy"`` selects scipy's least_squares with the JAX jacobian, and its
             ``scipy_*`` options
+        max_position_error: float
+            The position error, in meters, above which the target counts as not reached. Defaults to 1e-4
+        max_orientation_error: float
+            The orientation error, in radians, above which the target counts as not reached. Defaults to 1e-3
         kwargs: See ikpy.inverse_kinematics.inverse_kinematic_optimization
 
         Returns
@@ -748,6 +769,15 @@ class Chain:
         list:
             The list of the positions of each joint according to the target. Note : Inactive joints are in the list.
         """
+        stacklevel = kwargs.pop("_warning_stacklevel", 2)
+        solution = self._inverse_kinematics_frame(target, initial_position, backend, **kwargs)
+        errors = ik.target_errors(self, solution, np.asarray(target, dtype=float), kwargs.get("orientation_mode"), kwargs.get("no_position", False))
+        if ik.not_reached(errors, max_position_error, max_orientation_error):
+            warnings.warn(ik.convergence_message(errors, max_position_error, max_orientation_error), ik.IKConvergenceWarning, stacklevel=stacklevel)
+        return solution
+
+    def _inverse_kinematics_frame(self, target, initial_position=None, backend: str = "numpy", **kwargs):
+        """:meth:`inverse_kinematics_frame`, without the convergence check"""
         ik.take_joint_motion_weight(kwargs)
         # Checks on input
         target = np.array(target)
