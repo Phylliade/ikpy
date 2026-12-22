@@ -600,12 +600,18 @@ class Chain:
         orientation_mode = kwargs.get("orientation_mode")
         no_position = kwargs.get("no_position", False)
 
-        solutions = []
-        errors = []
-        for start in starts:
-            solution = self.inverse_kinematics_frame(target, initial_position=self._as_mirror(start), backend=backend, **kwargs)
-            solutions.append(np.array(solution, dtype=float))
-            errors.append(np.linalg.norm(ik.target_error(self, solution, target, orientation_mode, no_position)))
+        batched = (backend == "jax" and len(starts) > 1
+                   and set(kwargs) <= {"orientation_mode", "no_position", "tol", "optimizer_budget", "solver"}
+                   and kwargs.get("solver", "lm") == "lm")
+        if batched:
+            # The compiled LM solver of the JAX backend solves all the starting points at once
+            options = {key: value for key, value in kwargs.items() if key != "solver"}
+            # The starting points already hold the values of the held links
+            solutions = list(self.jax_cache.inverse_kinematics_starts(target, np.asarray(starts, dtype=float), **options).astype(float))
+        else:
+            solutions = [np.array(self.inverse_kinematics_frame(target, initial_position=self._as_mirror(start), backend=backend, **kwargs), dtype=float)
+                         for start in starts]
+        errors = [np.linalg.norm(ik.target_error(self, solution, target, orientation_mode, no_position)) for solution in solutions]
 
         # Keep the distinct solutions, best first
         distinct = []
@@ -731,13 +737,10 @@ class Chain:
             To get every solution rather than the best one, see :meth:`_inverse_kinematics_solutions_frame`.
         backend: str
             The computational backend to use: "numpy" (default) or "jax".
-            The JAX backend uses scipy least_squares with analytical Jacobian via autodiff.
-            For JAX, additional kwargs are supported:
-            * tol: float (default: 1e-6)
-            * use_analytical_jacobian: bool (default: True)
-            * scipy_method: 'trf' (default), 'dogbox', or 'lm'
-            * scipy_x_scale: 'jac' (default) for auto-scaling
-            * scipy_loss: 'linear' (default), 'soft_l1', 'huber', etc.
+            The JAX backend solves with a Levenberg-Marquardt written in JAX, compiled on first use, and solves
+            all the starting points of a multi-start at once. See :meth:`ikpy.jax_backend.JaxKinematicsCache.inverse_kinematics`
+            for its options: ``solver="scipy"`` selects scipy's least_squares with the JAX jacobian, and its
+            ``scipy_*`` options
         kwargs: See ikpy.inverse_kinematics.inverse_kinematic_optimization
 
         Returns
@@ -761,7 +764,7 @@ class Chain:
         if backend == "jax":
             # Extract JAX-specific kwargs
             jax_kwargs = {}
-            jax_specific_keys = ['tol', 'optimizer_budget', 'optimizer_kwargs',
+            jax_specific_keys = ['tol', 'optimizer_budget', 'optimizer_kwargs', 'solver', 'joint_motion_weight',
                                  'use_analytical_jacobian', 'scipy_method',
                                  'scipy_x_scale', 'scipy_loss', 'scipy_gtol',
                                  'scipy_max_nfev', 'scipy_tr_solver', 'scipy_tr_options',

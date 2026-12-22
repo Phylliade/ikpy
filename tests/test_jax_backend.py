@@ -151,55 +151,18 @@ class TestAOTCompilation:
         assert not hasattr(cache._fk_compiled, 'lower')
         assert not hasattr(cache._fk_full_compiled, 'lower')
 
-    def test_ik_variants_precompiled(self, simple_chain):
-        """Test that IK functions are pre-compiled for all orientation modes"""
+    def test_ik_compiled_on_first_use_only(self, simple_chain):
+        """The IK solver of a mode is compiled on its first use, only for that mode, then kept"""
         cache = simple_chain.jax_cache
-
-        # Expected combinations (excluding no_position=True with orient_mode=None)
-        expected_keys = [
-            (None, False),       # position only
-            ("X", False),        # position + X orientation
-            ("X", True),         # X orientation only
-            ("Y", False),        # position + Y orientation
-            ("Y", True),         # Y orientation only
-            ("Z", False),        # position + Z orientation
-            ("Z", True),         # Z orientation only
-            ("all", False),      # position + all orientation
-            ("all", True),       # all orientation only
-        ]
-
-        for key in expected_keys:
-            assert key in cache._ik_residuals, f"Missing compiled residuals for {key}"
-            assert key in cache._ik_jacobian, f"Missing compiled jacobian for {key}"
-            # Check it's a CompiledFunction (no 'lower' method)
-            assert not hasattr(cache._ik_residuals[key], 'lower')
-            assert not hasattr(cache._ik_jacobian[key], 'lower')
-
-        # The invalid combination should not exist
-        assert (None, True) not in cache._ik_residuals
-
-    def test_compilation_happens_once(self, simple_chain):
-        """Test that compilation is done once at cache creation, not on each call"""
-
-        # Force cache creation (this does the compilation)
-        cache = simple_chain.jax_cache
-
-        # Get references to compiled functions
-        fk_compiled_ref = cache._fk_compiled
-        ik_residuals_ref = cache._ik_residuals[(None, False)]
-
-        # Run multiple FK and IK calls
-        joints = [0.0] * len(simple_chain.links)
+        assert cache._lm_solvers == {}
         target = np.eye(4)
         target[:3, 3] = [-0.25, -0.05, 0.25]
-
-        for _ in range(10):
-            _ = cache.forward_kinematics(joints)
-            _ = cache.inverse_kinematics(target)
-
-        # Verify the same compiled functions are still being used
-        assert cache._fk_compiled is fk_compiled_ref
-        assert cache._ik_residuals[(None, False)] is ik_residuals_ref
+        cache.inverse_kinematics(target)
+        assert list(cache._lm_solvers) == [(None, False, False, False)]
+        solver = cache._lm_solvers[(None, False, False, False)]
+        for _ in range(5):
+            cache.inverse_kinematics(target)
+        assert cache._lm_solvers[(None, False, False, False)] is solver
 
     def test_lazy_compilation_fallback(self):
         """Test that lazy compilation works when precompile=False"""
@@ -233,28 +196,6 @@ class TestAOTCompilation:
         joints = [0.0] * len(lazy_chain.links)
         fk_result = lazy_chain.forward_kinematics(joints, backend="jax")
         assert fk_result.shape == (4, 4)
-
-    def test_ik_uses_precompiled_functions(self, simple_chain):
-        """Test that IK actually uses the pre-compiled functions"""
-        cache = simple_chain.jax_cache
-
-        # Get the pre-compiled function for position-only mode
-        residuals_fn = cache._ik_residuals[(None, False)]
-
-        # Run IK
-        target = np.eye(4)
-        target[:3, 3] = [-0.25, -0.05, 0.25]
-
-        result = simple_chain.inverse_kinematics(
-            target_position=[-0.25, -0.05, 0.25],
-            backend="jax"
-        )
-
-        # Verify result is valid
-        assert result.shape == (len(simple_chain.links),)
-
-        # The compiled function should still be the same object
-        assert cache._ik_residuals[(None, False)] is residuals_fn
 
     def test_ik_orientation_modes_all_work(self, simple_chain):
         """Test that IK works for all pre-compiled orientation modes"""
@@ -660,3 +601,74 @@ class TestMimicJoints:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+class TestLMSolver:
+    """The Levenberg-Marquardt solver of the JAX backend"""
+
+    @pytest.fixture
+    def panda(self):
+        return chain.Chain.from_urdf_file("../resources/franka_panda/panda.urdf", base="panda_link0", tip="panda_hand")
+
+    def _targets(self, panda, n, seed=0):
+        rng = np.random.default_rng(seed)
+        active = np.flatnonzero(panda.active_links_mask)
+        lower = np.array([panda.links[i].bounds[0] for i in active])
+        upper = np.array([panda.links[i].bounds[1] for i in active])
+        solutions = rng.uniform(lower, upper, size=(n, len(active)))
+        starts = np.clip(solutions + rng.normal(scale=0.3, size=solutions.shape), lower + 1e-3, upper - 1e-3)
+
+        def as_full(x):
+            q = np.zeros(len(panda.links))
+            q[active] = x
+            return q
+        return [panda.forward_kinematics(as_full(x)) for x in solutions], [as_full(x) for x in starts]
+
+    @pytest.mark.parametrize("orientation_mode", [None, "Z", "all"])
+    def test_reaches_the_target_precisely(self, panda, orientation_mode):
+        targets, starts = self._targets(panda, 10)
+        for target, start in zip(targets, starts):
+            solution = panda.inverse_kinematics_frame(target, initial_position=start, orientation_mode=orientation_mode, backend="jax")
+            reached = panda.forward_kinematics(solution)
+            np.testing.assert_allclose(reached[:3, 3], target[:3, 3], atol=1e-9)
+            if orientation_mode == "all":
+                np.testing.assert_allclose(reached[:3, :3], target[:3, :3], atol=1e-9)
+
+    def test_stays_within_bounds(self, panda):
+        target = np.eye(4)
+        target[:3, 3] = [2.0, 0, 0.5]  # out of reach: the solver pushes the joints against their limits
+        solution = panda.inverse_kinematics_frame(target, backend="jax")
+        for value, link in zip(solution, panda.links):
+            assert link.bounds[0] - 1e-12 <= value <= link.bounds[1] + 1e-12
+
+    def test_matches_numpy_solution(self, panda):
+        targets, starts = self._targets(panda, 5, seed=1)
+        for target, start in zip(targets, starts):
+            jax_solution = panda.inverse_kinematics_frame(target, initial_position=start, orientation_mode="all", backend="jax")
+            numpy_solution = panda.inverse_kinematics_frame(target, initial_position=start, orientation_mode="all")
+            np.testing.assert_allclose(panda.forward_kinematics(jax_solution), panda.forward_kinematics(numpy_solution), atol=1e-8)
+
+    def test_scipy_solver_is_still_available(self, panda):
+        targets, starts = self._targets(panda, 2, seed=2)
+        for options in ({"solver": "scipy"}, {"scipy_method": "trf"}):
+            solution = panda.inverse_kinematics_frame(targets[0], initial_position=starts[0], backend="jax", **options)
+            np.testing.assert_allclose(panda.forward_kinematics(solution)[:3, 3], targets[0][:3, 3], atol=1e-5)
+        assert panda.jax_cache._ik_residuals
+
+    def test_joint_motion_weight(self, panda):
+        """With a weight, among the configurations reaching a position the solver keeps one close to the start"""
+        targets, starts = self._targets(panda, 1, seed=3)
+        free = panda.inverse_kinematics_frame(targets[0], initial_position=starts[0], backend="jax")
+        weighted = panda.inverse_kinematics_frame(targets[0], initial_position=starts[0], backend="jax", joint_motion_weight=1e-3)
+        np.testing.assert_allclose(panda.forward_kinematics(weighted)[:3, 3], targets[0][:3, 3], atol=1e-5)
+        active = panda.active_links_mask
+        assert np.linalg.norm((weighted - starts[0])[active]) <= np.linalg.norm((free - starts[0])[active]) + 1e-9
+
+    def test_multi_start_is_solved_at_once(self, panda):
+        targets, _ = self._targets(panda, 1, seed=4)
+        solutions = panda._inverse_kinematics_solutions_frame(targets[0], initial_position=8, orientation_mode="all", backend="jax", max_error=1e-6)
+        assert len(solutions) >= 1
+        np.testing.assert_allclose(panda.forward_kinematics(solutions[0]), targets[0], atol=1e-8)
+        assert (("all", False, False, True)) in panda.jax_cache._lm_solvers
+        best = panda.inverse_kinematics_frame(targets[0], initial_position={"n": 8, "seed": 0}, orientation_mode="all", backend="jax")
+        np.testing.assert_allclose(panda.forward_kinematics(best), targets[0], atol=1e-8)
