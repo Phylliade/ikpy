@@ -11,7 +11,8 @@ A chain is a list of :mod:`joints <ikpy.joint>`. Each joint has a position and a
 previous one, and most joints are also a motor that moves the joints after it: a revolute joint (one rotation)
 or a prismatic joint (one translation). Some joints are fixed: they only carry a transformation.
 
-Consider the 2D robot below:
+Consider the 2D robot below (its figures were drawn before IKPy 5.0, when the joints were called links: "Link1"
+is Joint 1, and so on):
 
 .. image:: https://raw.githubusercontent.com/Phylliade/ikpy/master/tutorials/assets/chain.png
    :alt: A chain of four joints
@@ -57,8 +58,9 @@ consistent. ``post_transform`` is the identity unless given. ``bounds`` gives th
 ``mimic_joint``, ``mimic_multiplier`` and ``mimic_offset``.
 
 The frame of a joint is precomputed when it is built: for any joint value ``q``, it is
-``A + q C + sin(q) B + cos(q) D``, with four constant matrices available as ``joint.coefficients`` (an array of
-shape (4, 4, 4)). The kinematics then compute the frames of all the joints of a chain at once, as well as their
+``W[0] + q W[1] + sin(q) W[2] + cos(q) W[3]``, with four constant matrices available as
+:attr:`joint.coefficients <ikpy.joint.Joint.coefficients>` (an array of shape (4, 4, 4)): ``coefficients[k]``
+multiplies, in that order, 1, q, sin(q) and cos(q). The kinematics then compute the frames of all the joints of a chain at once, as well as their
 exact derivatives, used by the inverse kinematics. The arrays of a joint are read-only: change its geometry by
 assigning its attributes (``joint.origin_translation = [0, 0, 0.3]``), never in place.
 
@@ -123,13 +125,15 @@ This is what the ``active_joints_mask`` does. It takes one element per joint:
 * ``True`` for an active joint, moved by the inverse kinematics;
 * a number for a held joint, which stays at that value.
 
-For the robot above, to move Joint 1 and Joint 2 only:
+For the robot above, to move Joint 1 and Joint 2:
 
 .. code-block:: python
 
    chain = Chain([origin_joint, joint1, joint2, end_joint], active_joints_mask=[0, True, True, 0])
 
-Here, in a chain of 4 joints, every joint but the third one is active:
+The origin and the end joint move nothing, so they are held (at 0). To also hold the third joint, Joint 2,
+give its value instead of ``True``: with ``active_joints_mask=[0, True, 0, 0]``, Joint 2 stays at 0 and the
+inverse kinematics only move Joint 1:
 
 .. image:: https://raw.githubusercontent.com/Phylliade/ikpy/master/tutorials/assets/link-mask.png
    :alt: The third joint of the chain is held
@@ -143,20 +147,23 @@ chain is available as :attr:`~ikpy.chain.Chain.joints_mask`, to edit and give ba
 
 .. code-block:: python
 
-   chain = Chain.from_bvh_file("capture.bvh", base="Hips", tip="LeftHand")
+   # A tip with an End Site, so the chain ends with a fixed joint, held by the mask
+   chain = Chain.from_bvh_file("capture.bvh", base="Hips", tip="LFingers")
    mask = chain.joints_mask  # the position of the hips is held
    mask[4] = 0               # hold one more joint
-   chain = Chain.from_bvh_file("capture.bvh", base="Hips", tip="LeftHand", active_joints_mask=mask)
+   chain = Chain.from_bvh_file("capture.bvh", base="Hips", tip="LFingers", active_joints_mask=mask)
 
 A configuration given as ``initial_position`` to the inverse kinematics mirrors the mask: a starting value
-for each active joint, ``False`` for each held joint, which takes the value of the mask:
+for each active joint, and for each held joint either ``False`` or the value of the mask:
 
 .. code-block:: python
 
    chain = Chain.from_urdf_file("robot.urdf", active_joints_mask=[0, 0.3, True, True, True, 0])
    joints = chain.inverse_kinematics(target_position, initial_position=[False, False, 0.1, 0.5, -0.2, False])
 
-A number given for a held joint in ``initial_position`` is replaced by the value of the mask, with a warning.
+So a previous solution, or any configuration returned by IKPy, can be given back as it is: its held joints
+already have the values of the mask. A different number given for a held joint in ``initial_position`` is
+replaced by the value of the mask, with a warning.
 
 .. note::
 

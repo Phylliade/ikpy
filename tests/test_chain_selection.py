@@ -250,3 +250,13 @@ def test_bvh_base_and_tip():
     assert trajectory.shape[1] == len(arm.joints)
     with pytest.raises(ValueError, match="not a descendant"):
         chain.Chain.from_bvh_file(SIMPLE_BVH, base="Spine", tip="LeftLeg")
+
+
+def test_json_file_in_the_current_directory(monkeypatch):
+    """A JSON file given by its bare name, in the current directory, finds its URDF next to it"""
+    import os
+
+    from ikpy.chain import Chain
+    monkeypatch.chdir(os.path.join(os.path.dirname(__file__), "..", "resources", "poppy_torso"))
+    chain = Chain.from_json_file("poppy_torso_right_arm.json")
+    assert chain.joints[-1].name == "last_joint"

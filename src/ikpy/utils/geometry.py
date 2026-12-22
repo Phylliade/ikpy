@@ -1,5 +1,4 @@
 """
-.. module:: geometry_utils
 This module contains helper functions used to compute 3D geometric transformations.
 """
 import warnings
@@ -31,7 +30,9 @@ def rz_matrix(theta):
 
 
 def symbolic_rz_matrix(symbolic_theta):
-    """Matrice symbolique de rotation autour de l'axe Z"""
+    """Symbolic rotation matrix around the Z axis
+
+    Deprecated since IKPy 5.0: needs sympy, which is no longer installed with IKPy (install it separately)"""
     _symbolic_deprecated("symbolic_rz_matrix")
     import sympy
     return sympy.Matrix([
@@ -56,7 +57,9 @@ def rotation_matrix(phi, theta, psi):
 
 
 def symbolic_rotation_matrix(phi, theta, symbolic_psi):
-    """Return a rotation matrix where psi is symbolic"""
+    """Return a rotation matrix where psi is symbolic
+
+    Deprecated since IKPy 5.0: needs sympy, which is no longer installed with IKPy (install it separately)"""
     _symbolic_deprecated("symbolic_rotation_matrix")
     import sympy
     return sympy.Matrix(rz_matrix(phi)) * sympy.Matrix(rx_matrix(theta)) * symbolic_rz_matrix(symbolic_psi)
@@ -84,7 +87,9 @@ def axis_rotation_matrix(axis, theta):
 
 
 def symbolic_axis_rotation_matrix(axis, symbolic_theta):
-    """Returns a rotation matrix around the given axis"""
+    """Returns a symbolic rotation matrix around the given axis
+
+    Deprecated since IKPy 5.0: needs sympy, which is no longer installed with IKPy (install it separately)"""
     _symbolic_deprecated("symbolic_axis_rotation_matrix")
     import sympy
     [x, y, z] = axis
@@ -101,7 +106,9 @@ def get_translation_matrix(mu):
 
 
 def get_symbolic_translation_matrix(mu):
-    """Returns a translation matrix of the given mu"""
+    """Returns a symbolic translation matrix of the given mu
+
+    Deprecated since IKPy 5.0: needs sympy, which is no longer installed with IKPy (install it separately)"""
     _symbolic_deprecated("get_symbolic_translation_matrix")
     import sympy
     translation_matrix = sympy.eye(4)
@@ -171,7 +178,7 @@ def cartesian_to_homogeneous_vectors(cartesian_vector, matrix_type="numpy"):
 
 
 def homogeneous_to_cartesian_vectors(homogeneous_vector):
-    """Convert an homogeneous vector to cartesian vector"""""
+    """Convert an homogeneous vector to cartesian vector"""
     return homogeneous_vector[:-1]
 
 

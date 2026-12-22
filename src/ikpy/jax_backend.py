@@ -1,7 +1,9 @@
 """
-.. module:: jax_backend
-This module implements JAX-based forward and inverse kinematics.
-JAX enables automatic differentiation and JIT compilation for faster computation.
+This module implements JAX-based forward and inverse kinematics, used by the chains with ``backend="jax"``.
+JAX enables automatic differentiation and JIT compilation for faster computation. The inverse kinematics are solved
+by a Levenberg-Marquardt written in JAX (:func:`lm_solve`), compiled in one piece and batched over the starting
+points of a multi-start; scipy's least_squares with the JAX jacobian remains available (``solver="scipy"``, selected
+too by ``optimizer_kwargs`` or a ``scipy_*`` option). See :class:`JaxKinematicsCache`.
 """
 import warnings
 from functools import partial
@@ -226,10 +228,13 @@ def lm_solve(residual_fn, x0, lower, upper, max_iter=200, ftol=1e-12, xtol=1e-12
 class JaxKinematicsCache:
     """
     Cache for JAX kinematics computations.
-    Stores AOT-compiled functions for a specific chain configuration.
+    Stores the compiled functions of a specific chain configuration, compiled once and then reused.
 
-    Uses JAX's lower/compile API for explicit ahead-of-time compilation,
-    ensuring compilation happens exactly once at cache creation time.
+    The forward kinematics are compiled ahead of time (JAX's lower/compile API) when the cache is created, i.e.
+    when the JAX backend of a chain is first used, or on their first call with ``precompile=False``. The inverse
+    kinematics are compiled on their first call, separately for each mode: the orientation mode (and
+    ``no_position``), whether `joint_motion_weight` is given, a single start or a batched multi-start, and the
+    scipy solver. Each new mode thus takes a compilation on its first use, then runs compiled.
     """
 
     def __init__(self, chain, precompile=True):

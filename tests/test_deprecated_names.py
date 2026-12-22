@@ -81,6 +81,9 @@ def test_dh_link_is_joint_from_dh(convention):
     old = DHLink("j", 0.1, 0.4, np.pi / 3, 0.2, (-1, 1), True, 0.4, convention)
     new = Joint.from_dh(name="j", d=0.1, a=0.4, alpha=np.pi / 3, theta=0.2, bounds=(-1, 1), length=0.4, convention=convention)
     _same_joint(old, new)
+    # The positional order of Joint.from_dh is the same, so that DHLink( -> Joint.from_dh( is an exact replacement
+    _same_joint(Joint.from_dh("j", 0.1, 0.4, np.pi / 3, 0.2, (-1, 1), True, 0.4, convention), new)
+    assert Joint.from_dh("j", 0.1, 0.4, np.pi / 3, 0.2, (-1, 1), True, 0.4, convention).length == 0.4
     assert (old.d, old.a, old.alpha, old.theta, old.convention) == (0.1, 0.4, np.pi / 3, 0.2, convention)
     assert repr(old) == repr(new) == f"DH Joint name=j convention={convention} d=0.1 a=0.4 alpha={np.pi / 3} theta=0.2 bounds=(-1, 1)"
     with pytest.raises(ValueError, match="Unknown DH convention"):

@@ -1,8 +1,10 @@
 """
 Utility functions for MJCF parsing.
-Contains conversion functions for various orientation representations used in MJCF.
+Contains the conversions between the orientation representations of MJCF and rotation matrices, which the joints of
+IKPy keep. The RPY (roll-pitch-yaw) variants are kept for compatibility.
 
 MJCF supports multiple ways to specify frame orientations:
+
 - quat: quaternion (w, x, y, z)
 - axisangle: axis (x, y, z) and angle
 - euler: Euler angles with configurable sequence

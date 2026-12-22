@@ -59,7 +59,8 @@ See :ref:`ug-precreated-chains`.
 Manually
 ~~~~~~~~
 
-If your robot has no description file (yet), create the joints yourself:
+If your robot has no description file (yet), create the joints yourself, with lengths in meters. The last joint
+is the end effector: a fixed joint, placed at the tip of the hand, that only carries a position:
 
 .. code-block:: python
 
@@ -70,21 +71,26 @@ If your robot has no description file (yet), create the joints yourself:
        Joint.origin(),
        Joint(
            name="shoulder",
-           origin_translation=[-10, 0, 5],
+           origin_translation=[-0.10, 0, 0.05],
            origin_orientation=[0, 1.57, 0],
            rotation=[0, 1, 0],
        ),
        Joint(
            name="elbow",
-           origin_translation=[25, 0, 0],
+           origin_translation=[0.25, 0, 0],
            origin_orientation=[0, 0, 0],
            rotation=[0, 1, 0],
        ),
        Joint(
            name="wrist",
-           origin_translation=[22, 0, 0],
+           origin_translation=[0.22, 0, 0],
            origin_orientation=[0, 0, 0],
            rotation=[0, 1, 0],
+       ),
+       Joint(
+           name="hand",
+           origin_translation=[0.08, 0, 0],
+           joint_type="fixed",
        ),
    ])
 

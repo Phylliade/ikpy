@@ -173,7 +173,7 @@ several robots (Baxter, Pepper, Poppy...), instead of creating them by hand:
 
 A JSON chain lives next to its URDF file: it stores the name of that file, the selection (``base``, ``tip``,
 ``tip_offset``) and the ``active_joints_mask`` (named ``active_links_mask`` in the files written before IKPy
-5.0, which still load). ``to_json_file`` writes it in the directory of the URDF, named
+5.0, which still load; without it, the default mask applies). ``to_json_file`` writes it in the directory of the URDF, named
 after the chain. The ``generate_chains.py`` scripts of the ``resources`` directory show how the bundled
 chains were created. See the
 `Baxter <https://github.com/Phylliade/ikpy/blob/master/tutorials/Precreated%20chain%20-%20Baxter.ipynb>`_

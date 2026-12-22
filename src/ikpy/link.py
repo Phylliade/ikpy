@@ -1,6 +1,4 @@
 """
-.. module:: link
-
 Deprecated since IKPy 5.0, removed in IKPy 6.0: use :mod:`ikpy.joint`.
 
 The elements of a chain are now called joints. This module only keeps the former names working, with a
@@ -32,10 +30,9 @@ def _urdf_link(*args, **kwargs):
     return Joint(*args, **kwargs)
 
 
-def _dh_link(name=None, d=0, a=0, alpha=0, theta=0, bounds=None, use_symbolic_matrix=True, length=0, convention="classic"):
-    """Deprecated: use :meth:`ikpy.joint.Joint.from_dh`, with the same arguments"""
-    return Joint.from_dh(name=name, d=d, a=a, alpha=alpha, theta=theta, bounds=bounds, use_symbolic_matrix=use_symbolic_matrix,
-                         length=length, convention=convention)
+def _dh_link(*args, **kwargs):
+    """Deprecated: use :meth:`ikpy.joint.Joint.from_dh`, with the same arguments, in the same order"""
+    return Joint.from_dh(*args, **kwargs)
 
 
 def _origin_link():

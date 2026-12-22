@@ -62,7 +62,7 @@ When the target is not reached
 
 When the solution misses the target by more than ``max_position_error`` (1e-4 m by default) or
 ``max_orientation_error`` (1e-3 rad, the angle between the targeted and the reached orientation), the inverse
-kinematics emit an :class:`ikpy.IKConvergenceWarning`. Either the target is out of reach, or the optimizer
+kinematics emit an :class:`ikpy.IKConvergenceWarning <ikpy.inverse_kinematics.IKConvergenceWarning>`. Either the target is out of reach, or the optimizer
 stopped in a local minimum: the warning gives the errors and what to do, typically trying several starting
 points (see :ref:`ug-multi-start`). A multi-start warns once, on its best solution, and a trajectory once for
 all its steps.
@@ -103,7 +103,8 @@ Everything else goes through ``optimizer_kwargs``, forwarded as-is to the SciPy 
    chain.inverse_kinematics(target_position=target, optimizer_kwargs={"loss": "soft_l1"})
 
 The bounds are derived from the limits of the joints, so they cannot be set there, and neither can an option
-that ``optimizer_budget`` or ``tol`` already sets.
+that ``optimizer_budget`` or ``tol`` already sets. On the JAX backend, giving ``optimizer_kwargs`` selects its
+scipy solver (see :ref:`ug-jax-backend`), to which they are forwarded.
 
 ``joint_motion_weight`` makes moving the joints away from the starting point cost, against the error on the
 target: the optimizer minimizes ``||error||^2 + joint_motion_weight^2 * ||x - x0||^2``. Among the
@@ -133,7 +134,14 @@ current configuration of the robot:
    joints = chain.inverse_kinematics(target_position, initial_position=current_joints)
 
 A configuration given as ``initial_position`` mirrors the ``active_joints_mask``: a number for each active
-joint, ``False`` for each held joint (see :ref:`ug-active-joints-mask`).
+joint, and for each held joint either ``False`` or the value of the mask (see :ref:`ug-active-joints-mask`).
+So the previous solution can be given back as it is, which is the usual warm start:
+
+.. code-block:: python
+
+   joints = chain.inverse_kinematics(target_position)
+   # A nearby target, starting from the previous solution
+   joints = chain.inverse_kinematics(next_target_position, initial_position=joints)
 
 When a single start lands in a poor local minimum, give several starting points: the best solution is
 returned.
@@ -187,11 +195,12 @@ trajectory then follows, and ``joint_motion_weight`` pulls every step towards th
 motion on one branch of solutions where the starting point alone does not. The first step is pulled towards
 ``initial_position``, unless it runs the multi-start.
 
+.. _ug-jax-backend:
+
 The JAX backend
 ---------------
 
-Kinematics can also run on `JAX <https://jax.readthedocs.io>`_, with JIT compilation and an analytical
-Jacobian computed by automatic differentiation. It is optional:
+Kinematics can also run on `JAX <https://jax.readthedocs.io>`_, compiled just in time. It is optional:
 
 .. code-block:: bash
 
@@ -218,8 +227,8 @@ JAX computes in float32 unless its float64 mode is enabled, which the precision 
 (about 1e-7 m in float32): enable it with ``jax.config.update("jax_enable_x64", True)`` before using JAX.
 
 The former solver, `scipy.optimize.least_squares <https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.least_squares.html>`__
-driven with the Jacobian computed by JAX, stays available with ``solver="scipy"``, and is used as soon as one
-of its options is given:
+driven with the Jacobian computed by JAX, stays available with ``solver="scipy"``, and is selected as soon as
+``optimizer_kwargs`` or one of its ``scipy_*`` options is given:
 
 .. code-block:: python
 
@@ -236,6 +245,8 @@ Options meant for the NumPy optimizer only (such as ``optimizer="scalar"``) are 
 with a warning.
 
 The forward kinematics of a chain are compiled when the JAX backend is first used (well under a second), and
-the inverse kinematics on their first call, for the orientation mode in use only. ``jax_precompile=False``, on
+the inverse kinematics on their first call, separately for each mode: the orientation mode, with or without
+``joint_motion_weight``, a single start or a multi-start, and the scipy solver. Each new mode thus compiles
+again on its first use (about a second), then runs compiled. ``jax_precompile=False``, on
 the constructor or ``from_urdf_file``, defers the compilation of the forward kinematics to their first call
 too. See :mod:`ikpy.jax_backend`.

@@ -48,7 +48,7 @@ sympy is no longer installed
     sympy installed separately.
 
 A warning when the target is not reached
-    The inverse kinematics emit an :class:`ikpy.IKConvergenceWarning` when the solution misses the target by
+    The inverse kinematics emit an :class:`ikpy.IKConvergenceWarning <ikpy.inverse_kinematics.IKConvergenceWarning>` when the solution misses the target by
     more than 1e-4 m or 1e-3 rad: the target is out of reach, or the optimizer stopped in a local minimum. The
     result is the same as before. If your targets are out of reach on purpose, raise the tolerances
     (``max_position_error``, ``max_orientation_error``) or silence the warning, see
@@ -157,7 +157,7 @@ What is new
   longer go through roll, pitch, yaw: the orientations near a pitch of 90 degrees are exact.
 * The exact Jacobian in the NumPy inverse kinematics.
 * The compiled solver of the JAX backend, and the multi-start solved at once.
-* :class:`ikpy.IKConvergenceWarning`.
+* :class:`ikpy.IKConvergenceWarning <ikpy.inverse_kinematics.IKConvergenceWarning>`.
 * Faster everywhere. On a Franka Panda (7 joints, full orientation), compared to IKPy 4.8:
 
   ==================================  =========  =========

@@ -1,6 +1,4 @@
 """
-.. module:: joint
-
 This module implements the joints of a kinematic chain.
 
 Every element of a chain is a :class:`Joint`: a fixed transformation (its origin), the motion of the joint, then an
@@ -10,9 +8,10 @@ chain (:meth:`Joint.origin`). :class:`BaseJoint` is the base class of the custom
 
 The transformation of a joint is precomputed when it is built, as four constant 4x4 matrices: for a joint value q,
 
-    M(q) = A + q * C + sin(q) * B + cos(q) * D
+    M(q) = W[0] + q * W[1] + sin(q) * W[2] + cos(q) * W[3]
 
-(for a revolute joint C = 0, for a prismatic joint B = D = 0, for a fixed joint only A is left). The kinematics then
+(:attr:`Joint.coefficients`: ``W[k]`` multiplies, in that order, 1, q, sin(q) and cos(q); for a revolute joint
+W[1] = 0, for a prismatic joint W[2] = W[3] = 0, for a fixed joint only W[0] is left). The kinematics then
 only compute sin(q) and cos(q) and a weighted sum, for every joint of a chain at once.
 """
 
@@ -63,6 +62,8 @@ class BaseJoint:
         The length of the joint, used by the plots
     bounds: tuple
         Optional : The bounds of the joint value. Defaults to None, no bound
+    is_final: bool
+        Unused by IKPy, kept for compatibility with the subclasses written for former versions. Defaults to False
 
     Attributes
     ----------
@@ -322,8 +323,11 @@ class Joint(BaseJoint):
 
     @property
     def coefficients(self):
-        """The precomputed transformation of the joint: a (4, 4, 4) array W such that, for a joint value q, the frame
-        of the joint is ``W[0] + q * W[1] + sin(q) * W[2] + cos(q) * W[3]``"""
+        """The precomputed transformation of the joint, a (4, 4, 4) array W
+
+        For a joint value q, the frame of the joint is ``W[0] + q * W[1] + sin(q) * W[2] + cos(q) * W[3]``:
+        ``coefficients[k]`` is the 4x4 matrix multiplying, in that order, 1, q, sin(q) and cos(q).
+        """
         if self._coefficients is None:
             self._coefficients = _frozen(self._compute_coefficients())
         return self._coefficients
@@ -394,12 +398,15 @@ class Joint(BaseJoint):
 
     # ------------------------------------------------------------------ other descriptions
     @classmethod
-    def from_dh(cls, name=None, d=0, a=0, alpha=0, theta=0, bounds=None, length=0, convention="classic", use_symbolic_matrix=True):
+    def from_dh(cls, name=None, d=0, a=0, alpha=0, theta=0, bounds=None, use_symbolic_matrix=True, length=0, convention="classic"):
         """A revolute joint described by its Denavit-Hartenberg parameters
 
         The joint rotates about z by the joint value, added to `theta`. With the modified convention, the joint is
         an origin ``Rx(alpha) Tx(a) Rz(theta) Tz(d)`` then the rotation about z; with the classic one, an origin
         ``Tz(d) Rz(theta)``, the rotation about z, then the post transform ``Tx(a) Rx(alpha)``.
+
+        The arguments come in the order of the former ``ikpy.link.DHLink``, so that ``DHLink(`` can be replaced by
+        ``Joint.from_dh(`` in a call, positional arguments included.
 
         Parameters
         ----------
@@ -416,14 +423,14 @@ class Joint(BaseJoint):
             angle about previous z, from old x to new x
         bounds: tuple
             Optional : The bounds of the joint. Defaults to None
+        use_symbolic_matrix: bool
+            Ignored: the transformation is always precomputed, without sympy
         length: float
             The length of the joint, used by the plots
         convention: str
             The DH convention: "classic" (Denavit-Hartenberg, the default) or "modified" (Craig).
             With the classic convention, the frame of the joint is Rz(theta) Tz(d) Tx(a) Rx(alpha).
             With the modified convention, the frame of the joint is Rx(alpha) Tx(a) Rz(theta) Tz(d).
-        use_symbolic_matrix: bool
-            Ignored: the transformation is always precomputed, without sympy
 
         Returns
         -------

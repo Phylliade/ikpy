@@ -1,3 +1,11 @@
+"""The inverse kinematics of the numpy backend, and the helpers shared by both backends
+
+:func:`inverse_kinematic_optimization` solves the inverse kinematics of a chain with SciPy, from a single starting
+point; :meth:`ikpy.chain.Chain.inverse_kinematics` and the other methods of the chain call it, and add the
+multi-start, the trajectories and the convergence check. This module also holds :class:`IKConvergenceWarning`
+(also available as ``ikpy.IKConvergenceWarning``), the errors of a configuration against a target
+(:func:`target_errors`, :func:`target_error`) and the drawing of starting points (:func:`sample_initial_positions`).
+"""
 import warnings
 
 import numpy as np
@@ -328,6 +336,7 @@ def inverse_kinematic_optimization(chain, target_frame, starting_nodes_angles, r
         Deprecated and ignored: it never named a real stopping criterion. Use `optimizer_budget`.
     orientation_mode: str
         Orientation to target. Choices:
+
         * None: No orientation
         * "X": Target the X axis
         * "Y": Target the Y axis
@@ -337,6 +346,7 @@ def inverse_kinematic_optimization(chain, target_frame, starting_nodes_angles, r
         Do not optimize against position
     optimizer: str
         The optimizer to use. Choices:
+
         * "least_squares": Use scipy.optimize.least_squares (the default)
         * "scalar": Use scipy.optimize.minimize (the default prior to IKPy 3.3)
     optimizer_budget: int

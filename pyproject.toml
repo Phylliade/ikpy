@@ -37,7 +37,6 @@ jax = ["jax", "jaxlib"]
 
 [project.urls]
 Homepage = "https://github.com/Phylliade/ikpy"
-Documentation = "https://phylliade.github.io/ikpy"
 Changelog = "https://github.com/Phylliade/ikpy/releases"
 Issues = "https://github.com/Phylliade/ikpy/issues"
 DOI = "https://doi.org/10.5281/zenodo.6551105"

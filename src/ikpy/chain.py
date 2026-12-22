@@ -1,5 +1,4 @@
 """
-.. module:: chain
 This module implements the Chain class.
 """
 import json
@@ -140,12 +139,29 @@ class Chain:
     urdf_metadata
         Technical attribute
     jax_precompile: bool
-        If True (default), JAX functions are compiled when the JAX cache is first accessed.
-        If False, compilation is deferred to the first JAX call (faster init, slower first call).
+        If True (default), the forward kinematics of the JAX backend are compiled when the backend is first used.
+        If False, they are compiled on their first call. Either way, the inverse kinematics of the JAX backend are
+        compiled on their first call, for each mode (orientation mode, weighted, multi-start, scipy solver): see
+        :class:`ikpy.jax_backend.JaxKinematicsCache`
     links: list
         Deprecated since IKPy 5.0, removed in IKPy 6.0: the former name of `joints`
     active_links_mask: list
         Deprecated since IKPy 5.0, removed in IKPy 6.0: the former name of `active_joints_mask`
+
+    Attributes
+    ----------
+    joints: list[ikpy.joint.Joint]
+        The joints of the chain
+    active_joints_mask: numpy.array
+        Boolean, one element per joint: whether the inverse kinematics move the joint. The form given to the
+        constructor is :attr:`joints_mask`
+    fixed_values: numpy.array
+        The value of each held joint, NaN for the other joints
+    mimic_dependencies: list
+        The joints whose value is derived from another joint of the chain (URDF ``mimic``), as tuples
+        ``(index, master_index, multiplier, offset)``: the joint at `index` takes the value
+        ``multiplier * joints[master_index] + offset``, whatever is given for it. Ordered so that a master comes
+        before the joints mimicking it. Empty for a chain without mimic joints
     """
     def __init__(self, joints=None, active_joints_mask=None, name="chain", urdf_metadata=None, jax_precompile=True, **kwargs):
         joints = _renamed_argument("links", kwargs.pop("links", _NOT_GIVEN), "joints", joints)
@@ -455,30 +471,34 @@ class Chain:
         return frame_target, no_position
 
     def inverse_kinematics(self, target_position=None, target_orientation=None, orientation_mode=None, backend: str = "numpy", **kwargs):
-        """
+        """Computes the inverse kinematics on a target position and, optionally, orientation
 
         Parameters
         ----------
-        target_position: np.ndarray
-            Vector of shape (3,): the target point
-        target_orientation: np.ndarray
-            Vector of shape (3,): the target orientation
+        target_position: numpy.array
+            Vector of shape (3,): the target point, or None to target an orientation only
+        target_orientation: numpy.array
+            The target orientation: the targeted axis, a vector of shape (3,), for the "X", "Y" and "Z" modes, or
+            the whole rotation, a 3x3 matrix, for the "all" mode
         orientation_mode: str
             Orientation to target. Choices:
+
             * None: No orientation
             * "X": Target the X axis
             * "Y": Target the Y axis
             * "Z": Target the Z axis
-            * "all": Target the entire frame (e.g. the three axes) (not currently supported)
+            * "all": Target the entire frame (i.e. the three axes)
         backend: str
             The computational backend to use: "numpy" (default) or "jax".
-            The JAX backend uses automatic differentiation for gradient computation.
-        kwargs: See :meth:`inverse_kinematics_frame`, max_position_error and max_orientation_error included
+        kwargs:
+            See :meth:`inverse_kinematics_frame`, initial_position, max_position_error and max_orientation_error
+            included
 
         Returns
         -------
-        list:
-            The list of the positions of each joint according to the target. Note : Inactive joints are in the list.
+        numpy.array
+            The value of each joint according to the target, of shape (n_joints,). The inactive joints are
+            included.
         """
         ik.take_joint_motion_weight(kwargs)
         frame_target, no_position = self._target_frame(target_position, target_orientation, orientation_mode)
@@ -501,7 +521,10 @@ class Chain:
 
     @property
     def links(self):
-        """Deprecated since IKPy 5.0, removed in IKPy 6.0: use :attr:`joints`"""
+        """The former name of joints, deprecated since IKPy 5.0 and removed in IKPy 6.0
+
+        Use :attr:`joints` instead.
+        """
         _deprecated_name("links", "joints")
         return self.joints
 
@@ -512,7 +535,10 @@ class Chain:
 
     @property
     def active_links_mask(self):
-        """Deprecated since IKPy 5.0, removed in IKPy 6.0: use :attr:`active_joints_mask`"""
+        """The former name of active_joints_mask, deprecated since IKPy 5.0 and removed in IKPy 6.0
+
+        Use :attr:`active_joints_mask` instead.
+        """
         _deprecated_name("active_links_mask", "active_joints_mask")
         return self.active_joints_mask
 
@@ -523,14 +549,19 @@ class Chain:
 
     @property
     def links_mask(self):
-        """Deprecated since IKPy 5.0, removed in IKPy 6.0: use :attr:`joints_mask`"""
+        """The former name of joints_mask, deprecated since IKPy 5.0 and removed in IKPy 6.0
+
+        Use :attr:`joints_mask` instead.
+        """
         _deprecated_name("links_mask", "joints_mask")
         return self.joints_mask
 
     @property
     def joints_mask(self):
-        """The active_joints_mask of the chain, as given to the constructor: True for an active joint, the value of
-        a held joint, or False for the deprecated inactive joints that read their value from the starting point.
+        """The active_joints_mask of the chain, in the form given to the constructor
+
+        True for an active joint, the value of a held joint, or False for the deprecated inactive joints that read
+        their value from the starting point.
 
         To change it, edit it and create the chain again with it::
 
@@ -544,8 +575,10 @@ class Chain:
     def _parse_starts(self, starts, name="initial_position"):
         """Read one configuration or several, mirroring the active_joints_mask
 
-        An active joint takes a number, its starting value. A held joint takes False, its value then comes from
-        the active_joints_mask; a number is accepted too, with a warning, but the value of the mask is used.
+        An active joint takes a number, its starting value. A held joint takes False, or the number at which the
+        active_joints_mask holds it, so that a previous solution or any full configuration (an output of the
+        inverse kinematics) can be given back as it is. Another number for a held joint warns: the value of
+        the mask is used.
 
         Returns
         -------
@@ -577,10 +610,14 @@ class Chain:
             raise ValueError(f"{name} gives False for the active joints {sorted({names[index] for index in np.argwhere(false_on_active)[:, -1]})}: they need a starting value")
         held = ~np.isnan(self.fixed_values)
         if held.any():
-            given_number = ~given_false[..., held]
-            if given_number.any():
+            given = values[..., held]
+            # The value of the mask itself is fine: it is what a solution of the inverse kinematics holds there
+            same_value = np.isfinite(given) & (np.abs(given - self.fixed_values[held]) <= 1e-12)
+            other_number = ~given_false[..., held] & ~same_value
+            if other_number.any():
                 held_names = [joint.name for joint, is_held in zip(self.joints, held) if is_held]
-                warnings.warn(f"{name} gives numbers for the held joints {sorted({held_names[index] for index in np.argwhere(given_number)[:, -1]})}: they take the values of the active_joints_mask, give False for them", stacklevel=4)
+                warnings.warn(f"{name} gives numbers for the held joints {sorted({held_names[index] for index in np.argwhere(other_number)[:, -1]})} "
+                              f"that differ from the values of the active_joints_mask: the mask's values are used. Give False for them, or the mask's value", stacklevel=4)
             values[..., held] = self.fixed_values[held]
         return values
 
@@ -714,7 +751,7 @@ class Chain:
             See :meth:`inverse_kinematics`
         initial_position: numpy.array, int or dict
             Optional : where the first step starts, as in :meth:`inverse_kinematics_frame`. Defaults to 0 for
-            each joint
+            each active joint, the held joints starting at their value in the active_joints_mask
         backend: str
             The computational backend to use: "numpy" (default) or "jax"
         kwargs: See :meth:`inverse_kinematics_trajectory_frame`
@@ -753,7 +790,7 @@ class Chain:
             The target frames, of shape (n_steps, 4, 4)
         initial_position: numpy.array, int or dict
             Optional : where the first step starts, as in :meth:`inverse_kinematics_frame`. Defaults to 0 for
-            each joint. An int or a dict runs the multi-start on the first step, which picks the branch of
+            each active joint, the held joints starting at their value in the active_joints_mask. An int or a dict runs the multi-start on the first step, which picks the branch of
             solutions the trajectory then follows
         backend: str
             The computational backend to use: "numpy" (default) or "jax"
@@ -802,7 +839,7 @@ class Chain:
         """Computes the inverse kinematic on the specified target
 
         When the solution misses the target by more than `max_position_error` (meters) or `max_orientation_error`
-        (radians), an :class:`ikpy.IKConvergenceWarning` says so and explains what to do. Give None to not check a
+        (radians), an :class:`ikpy.IKConvergenceWarning <ikpy.inverse_kinematics.IKConvergenceWarning>` says so and explains what to do. Give None to not check a
         tolerance.
 
         Parameters
@@ -810,12 +847,14 @@ class Chain:
         target: numpy.array
             The frame target of the inverse kinematic, in meters. It must be 4x4 transformation matrix
         initial_position: numpy.array, int or dict
-            Where the optimizer starts. Defaults to 0 for each joint. The optimizer is local and converges to
+            Where the optimizer starts. Defaults to 0 for each active joint, the held joints starting at their
+            value in the active_joints_mask. The optimizer is local and converges to
             the solution closest to its starting point, so this argument also drives the multi-start mode:
 
             * a configuration, of shape (n_joints,): a single start, the usual case. It mirrors the
-              active_joints_mask: a number for each active joint, False for each held joint, which takes the
-              value of the mask (a number is accepted, with a warning, but the mask's value is used);
+              active_joints_mask: a number for each active joint, and for each held joint False or the value
+              of the mask, so a previous solution can be given back as it is (another number for a held joint
+              warns, and the mask's value is used);
             * an int: that many starting points drawn anywhere in the joint limits, the best solution is
               returned;
             * a dict combining given points and drawn ones: ``points``, a list of configurations, plus ``n``
@@ -827,20 +866,24 @@ class Chain:
             To get every solution rather than the best one, see :meth:`_inverse_kinematics_solutions_frame`.
         backend: str
             The computational backend to use: "numpy" (default) or "jax".
-            The JAX backend solves with a Levenberg-Marquardt written in JAX, compiled on first use, and solves
-            all the starting points of a multi-start at once. See :meth:`ikpy.jax_backend.JaxKinematicsCache.inverse_kinematics`
-            for its options: ``solver="scipy"`` selects scipy's least_squares with the JAX jacobian, and its
-            ``scipy_*`` options
+            The JAX backend solves with a Levenberg-Marquardt written in JAX, compiled on first use for each
+            mode, and solves all the starting points of a multi-start at once. See
+            :meth:`ikpy.jax_backend.JaxKinematicsCache.inverse_kinematics` for its options: ``solver="scipy"``
+            selects scipy's least_squares with the JAX jacobian, and so does giving ``optimizer_kwargs`` or one
+            of its ``scipy_*`` options
         max_position_error: float
             The position error, in meters, above which the target counts as not reached. Defaults to 1e-4
         max_orientation_error: float
             The orientation error, in radians, above which the target counts as not reached. Defaults to 1e-3
-        kwargs: See ikpy.inverse_kinematics.inverse_kinematic_optimization
+        kwargs:
+            The options of the optimizer, see :func:`ikpy.inverse_kinematics.inverse_kinematic_optimization`
+            (orientation_mode, no_position, optimizer_budget, tol, optimizer_kwargs, joint_motion_weight...)
 
         Returns
         -------
-        list:
-            The list of the positions of each joint according to the target. Note : Inactive joints are in the list.
+        numpy.array
+            The value of each joint according to the target, of shape (n_joints,). The inactive joints are
+            included.
         """
         stacklevel = kwargs.pop("_warning_stacklevel", 2)
         solution = self._inverse_kinematics_frame(target, initial_position, backend, **kwargs)
@@ -931,7 +974,7 @@ class Chain:
     @property
     def _json_path(self):
         """Path where the JSON is expected to be"""
-        return os.path.dirname(self._urdf_metadata["urdf_file"]) + "/" + self.name + ".json"
+        return os.path.join(os.path.dirname(self._urdf_metadata["urdf_file"]), self.name + ".json")
 
     @classmethod
     def from_json_file(cls, json_file):
@@ -955,7 +998,7 @@ class Chain:
         chain_basedir = os.path.dirname(json_file)
 
         # Get the different attributes
-        urdf_file = chain_basedir + "/" + chain_config["urdf_file"]
+        urdf_file = os.path.join(chain_basedir, chain_config["urdf_file"])
         # Files written before IKPy 5.0 name it active_links_mask: this is our own format, it keeps loading silently
         active_joints_mask = chain_config.get("active_joints_mask", chain_config.get("active_links_mask"))
         if active_joints_mask == "":
@@ -1061,8 +1104,9 @@ class Chain:
         active_links_mask: list
             Deprecated since IKPy 5.0, removed in IKPy 6.0: the former name of `active_joints_mask`
         jax_precompile: bool
-            If True (default), JAX functions are compiled when the JAX cache is first accessed.
-            If False, compilation is deferred to the first JAX call.
+            If True (default), the forward kinematics of the JAX backend are compiled when the backend is first
+            used, if False on their first call. The inverse kinematics are compiled on their first call, for each
+            mode: see :class:`Chain`
 
         Example
         -------

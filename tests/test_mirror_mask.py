@@ -68,7 +68,7 @@ def test_multistart_and_trajectory_chain_their_starts_without_warning():
     np.testing.assert_array_equal(trajectory[:, 1], 0.3)
 
 
-@pytest.mark.parametrize("value", [0.9, 0.3])
+@pytest.mark.parametrize("value", [0.9, 0.3 + 1e-9, -0.3, np.nan])
 def test_a_number_for_a_held_link_is_overridden_with_a_warning(value):
     chain = arm(MASK)
     with pytest.warns(UserWarning, match="base"):
@@ -76,6 +76,33 @@ def test_a_number_for_a_held_link_is_overridden_with_a_warning(value):
     assert start[1] == 0.3
     with pytest.warns(UserWarning, match="base"):
         chain._resolve_initial_position({"points": [[False, value, 0.1, 0.1, 0.1, False]]})
+
+
+def test_the_value_of_the_mask_for_a_held_joint_is_silent():
+    """A previous solution, or any full configuration, can be given back as the starting point"""
+    chain = arm(MASK)
+    target = chain.forward_kinematics([0, 0.3, 0.4, 0.6, -0.2, 0])[:3, 3]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        solution = chain.inverse_kinematics(target)
+        # Warm start: the solution holds 0 and 0.3, the values of the mask
+        again = chain.inverse_kinematics(target, initial_position=solution)
+        chain.inverse_kinematics(target, initial_position=list(solution))
+        chain.inverse_kinematics(target, initial_position={"points": [solution], "n": 3, "seed": 0})
+        chain.inverse_kinematics(target, initial_position=[solution, solution + [0, 0, 0.1, 0, 0, 0]])
+        chain.inverse_kinematics_trajectory([target, target], initial_position=solution)
+        # Within 1e-12 of the mask's value
+        start = chain._resolve_initial_position([1e-13, 0.3 + 1e-13, 0.1, 0.1, 0.1, 0])
+    np.testing.assert_array_equal(start[[0, 1, 5]], [0, 0.3, 0])
+    np.testing.assert_allclose(chain.forward_kinematics(again)[:3, 3], target, atol=1e-4)
+
+
+def test_only_the_held_joints_that_differ_are_reported():
+    chain = arm(MASK)
+    with pytest.warns(UserWarning, match="differ") as record:
+        chain._resolve_initial_position([[0, 0.3, 0.1, 0.1, 0.1, 0], [0, 0.5, 0.1, 0.1, 0.1, 0]])
+    message = str(record[0].message)
+    assert "'base'" in message and "Base link" not in message and "'tip'" not in message
 
 
 def test_mirror_errors():

@@ -1,5 +1,4 @@
 """
-.. module:: jax_geometry
 This module contains JAX-based helper functions for 3D geometric transformations.
 These are JIT-compilable and differentiable versions of the numpy geometry functions.
 """

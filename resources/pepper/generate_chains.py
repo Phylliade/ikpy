@@ -1,96 +1,31 @@
-# IKPy imports
-from ikpy import chain
+# Regenerate the JSON chains of Pepper: python generate_chains.py, from this directory
+from ikpy.chain import Chain
 from ikpy.urdf.utils import get_urdf_tree
 
 # Generate the pdf
 dot, urdf_tree = get_urdf_tree("./pepper.urdf", out_image_path="./pepper", root_element="base_link")
 
+for side, letter in (("left", "L"), ("right", "R")):
+    Chain.from_urdf_file(
+        "./pepper.urdf",
+        base="base_link",
+        tip=f"{letter}Hand",
+        tip_offset=[0, 0, 0],
+        active_joints_mask=2 * [0] + 4 * [True] + 3 * [0],
+        name=f"pepper_{side}_arm").to_json_file(force=True)
 
-########################## Left arm ##########################
-
-pepper_left_arm_links = ["base_link",
-                         "torso",
-                         "LShoulder",
-                         "LBicep",
-                         "LElbow",
-                         "LForeArm",
-                         "l_wrist"]
-
-pepper_left_arm_joints = ["base_link_fixedjoint",
-                          "LShoulderPitch",
-                          "LShoulderRoll",
-                          "LElbowYaw",
-                          "LElbowRoll",
-                          "LWristYaw",
-                          "LHand"]
-
-pepper_left_arm_elements = [x for pair in zip(pepper_left_arm_links, pepper_left_arm_joints) for x in pair] + ["l_gripper"]
-# Remove the gripper, it's weird
-# pepper_left_arm_elements = [x for pair in zip(pepper_left_arm_links, pepper_left_arm_joints) for x in pair][:-3]
-
-pepper_left_arm_chain = chain.Chain.from_urdf_file(
+Chain.from_urdf_file(
     "./pepper.urdf",
-    base_elements=pepper_left_arm_elements,
-    last_link_vector=[0, 0.0, 0],
-    active_links_mask = 2*[0] + 4 * [True] + 3 * [0],
-    symbolic=False,
-    name="pepper_left_arm")
-pepper_left_arm_chain.to_json_file(force=True)
+    base="base_link",
+    tip="CameraTop_optical_frame_fixedjoint",
+    tip_offset=[0, 0, 0],
+    active_joints_mask=[0, True, True, 0, 0, 0, 0],
+    name="pepper_head").to_json_file(force=True)
 
-############################## Right arm ##############################
-
-pepper_right_arm_elements = [x.replace("L", "R") for x in pepper_left_arm_elements]
-
-pepper_right_arm_chain = chain.Chain.from_urdf_file(
+Chain.from_urdf_file(
     "./pepper.urdf",
-    base_elements=pepper_right_arm_elements,
-    last_link_vector=[0, 0.0, 0],
-    active_links_mask = 2*[0] + 4 * [True] + 3 * [0],
-    symbolic=False,
-    name="pepper_right_arm")
-pepper_right_arm_chain.to_json_file(force=True)
-
-############################ Head ####################################
-
-pepper_head_links = ["base_link",
-                         "torso",
-                         "Neck"]
-
-pepper_head_joints = ["base_link_fixedjoint",
-                          "HeadYaw",
-                          "HeadPitch"]
-
-pepper_head_elements = [x for pair in zip(pepper_head_links, pepper_head_joints) for x in pair] + ["Head"]
-
-pepper_head_chain = chain.Chain.from_urdf_file(
-    "./pepper.urdf",
-    base_elements=pepper_head_elements,
-    last_link_vector=[0, 0.0, 0],
-    symbolic=False,
-    name="pepper_head",
-    active_links_mask=[0, True, True, 0, 0, 0, 0]
-)
-pepper_head_chain.to_json_file(force=True)
-
-########################## Pedestal ###############################
-
-pepper_pedestal_elements = ["base_link",
-                            "base_link_fixedjoint",
-                            "torso",
-                            "HipRoll",
-                            "Hip",
-                            "HipPitch",
-                            "Pelvis",
-                            "KneePitch",
-                            "Tibia",
-                            "base_footprint_joint",
-                            "base_footprint"]
-
-pepper_pedestal_chain = chain.Chain.from_urdf_file(
-    "./pepper.urdf",
-    base_elements=pepper_pedestal_elements,
-    last_link_vector=[0, 0.0, 0],
-    symbolic=False,
-    name="pepper_legs",
-    active_links_mask=[0, 0, True, True, True, 0, 0])
-print(pepper_pedestal_chain.to_json_file(force=True))
+    base="base_link",
+    tip="base_footprint_joint",
+    tip_offset=[0, 0, 0],
+    active_joints_mask=[0, 0, True, True, True, 0, 0],
+    name="pepper_legs").to_json_file(force=True)

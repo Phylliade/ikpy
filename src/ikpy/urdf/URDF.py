@@ -28,8 +28,8 @@ def _find_parent_link(root, joint_name):
 
 def get_chain_from_joints(urdf_file, joints):
     """
-    Return a complete URDF chain (e.g. links + joints) from a list of joints.
-    This function is notafbly used by PyPot, which considers only joints, but needs the links between them
+    Return a complete URDF chain (i.e. links + joints) from a list of joints.
+    This function is notably used by PyPot, which considers only joints, but needs the links between them
 
     Parameters
     ----------

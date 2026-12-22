@@ -52,12 +52,13 @@ absolute frame) and ``orientation_mode="all"``:
    import numpy as np
 
    joints = baxter_left_arm_chain.inverse_kinematics(
-       target_position=[0.1, 0.5, -0.1],
+       target_position=[0.1, 0.2, 0.8],
        target_orientation=np.eye(3),
        orientation_mode="all",
    )
 
-The axes of the arm frame are all aligned with the absolute axes:
+The axes of the arm frame are all aligned with the absolute axes (the figure shows another position of the
+arm):
 
 .. image:: https://raw.githubusercontent.com/Phylliade/ikpy/master/tutorials/assets/orientation_full_frame.png
    :alt: Orientation on the full frame
@@ -75,30 +76,37 @@ Orientation and position
 ------------------------
 
 IKPy handles both orientation and position at the same time. In some difficult cases, reaching a target
-position and orientation at once may be hard, or even impossible. A solution is then to split the problem in
-two steps:
+position and orientation at once may be hard, or even impossible. Here, from the default starting point, the
+optimizer stops in a local minimum, away from the target, with an
+:class:`ikpy.IKConvergenceWarning <ikpy.inverse_kinematics.IKConvergenceWarning>`:
+
+.. code-block:: python
+
+   import numpy as np
+
+   target_position = [0.3, 0.3, 0.5]
+   target_orientation = np.eye(3)
+
+   joints = baxter_left_arm_chain.inverse_kinematics(target_position, target_orientation, orientation_mode="all")
+
+A solution is then to split the problem in two steps:
 
 1. reach the target position;
 2. from this configuration, reach the target position and orientation.
 
 .. code-block:: python
 
-   import numpy as np
+   position_only = baxter_left_arm_chain.inverse_kinematics(target_position)
+   # The first solution is given back as it is, as the starting point of the second step
+   joints = baxter_left_arm_chain.inverse_kinematics(target_position, target_orientation, orientation_mode="all",
+                                                     initial_position=position_only)
 
-   target_position = [0.1, 0.5, -0.1]
-   target_orientation = np.eye(3)
-
-   position_only = chain.inverse_kinematics(target_position)
-
-   # As a starting point: the values of the active joints, False for the held ones
-   start = [value if mask is True else False for mask, value in zip(chain.joints_mask, position_only)]
-   joints = chain.inverse_kinematics(target_position, target_orientation, orientation_mode="all", initial_position=start)
-
-Several starting points often help too (see :doc:`inverse_kinematics`):
+Several starting points often help too (see :doc:`inverse_kinematics`), and reach this target as well:
 
 .. code-block:: python
 
-   joints = chain.inverse_kinematics(target_position, target_orientation, orientation_mode="all", initial_position=20)
+   joints = baxter_left_arm_chain.inverse_kinematics(target_position, target_orientation, orientation_mode="all",
+                                                     initial_position=20)
 
 Orientation conversions
 -----------------------
