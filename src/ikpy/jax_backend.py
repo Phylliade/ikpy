@@ -342,40 +342,6 @@ class JaxKinematicsCache:
 
         return compute_residuals
 
-    def _compile_ik_functions(self):
-        """
-        Pre-compile IK residual and Jacobian functions for all orientation mode combinations.
-        This ensures compilation happens only once at cache creation time using AOT compilation.
-        """
-        # Dummy inputs for compilation
-        dummy_active = jnp.zeros(self.n_active, dtype=self._dtype)
-        dummy_target = jnp.eye(4, dtype=self._dtype)
-        dummy_initial = jnp.zeros(self.chain_params['n_links'], dtype=self._dtype)
-
-        self._ik_residuals = {}  # AOT compiled residuals
-        self._ik_jacobian = {}   # AOT compiled jacobian
-
-        # Compile for each orientation mode and position flag combination
-        for orient_mode in [None, "X", "Y", "Z", "all"]:
-            for no_pos in [False, True]:
-                # Skip invalid combination (no position and no orientation)
-                if no_pos and orient_mode is None:
-                    continue
-
-                key = (orient_mode, no_pos)
-
-                # Compile residuals and jacobian for scipy least_squares
-                residual_fn = self._create_residual_function(orient_mode, no_pos)
-                jacobian_fn = jax.jacfwd(residual_fn)  # Jacobian via forward-mode autodiff
-
-                # AOT compile both
-                self._ik_residuals[key] = jax.jit(residual_fn).lower(
-                    dummy_active, dummy_target, dummy_initial
-                ).compile()
-                self._ik_jacobian[key] = jax.jit(jacobian_fn).lower(
-                    dummy_active, dummy_target, dummy_initial
-                ).compile()
-
     def forward_kinematics(self, joints, full_kinematics=False):
         """
         Compute forward kinematics using pre-compiled functions.
@@ -574,10 +540,13 @@ class JaxKinematicsCache:
         jacobian_fn = self._ik_jacobian.get(key)
 
         if residual_fn is None or jacobian_fn is None:
-            # Compiled on first use, then kept
+            # Compiled ahead of time on first use, then kept: a compiled function is called with less overhead
+            # than a jitted one, which counts for scipy, calling them from Python at every iteration
             res_fn = self._create_residual_function(orientation_mode, no_position)
-            residual_fn = self._ik_residuals[key] = jax.jit(res_fn)
-            jacobian_fn = self._ik_jacobian[key] = jax.jit(jax.jacfwd(res_fn))
+            dummy = (jnp.zeros(self.n_active, dtype=self._dtype), jnp.eye(4, dtype=self._dtype),
+                     jnp.zeros(self.chain_params['n_links'], dtype=self._dtype))
+            residual_fn = self._ik_residuals[key] = jax.jit(res_fn).lower(*dummy).compile()
+            jacobian_fn = self._ik_jacobian[key] = jax.jit(jax.jacfwd(res_fn)).lower(*dummy).compile()
 
         # Wrapper functions for scipy (convert JAX arrays to numpy)
         def residuals_np(x):

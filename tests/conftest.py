@@ -1,3 +1,8 @@
+import os
+
+# The JAX tests compare to numpy at the precision of float64: enable it before anything imports JAX
+os.environ.setdefault("JAX_ENABLE_X64", "True")
+
 import pytest
 
 # IKPy imports
