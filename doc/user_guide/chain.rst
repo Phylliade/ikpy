@@ -25,27 +25,47 @@ A joint vector, as taken by :meth:`~ikpy.chain.Chain.forward_kinematics` and ret
 :meth:`~ikpy.chain.Chain.inverse_kinematics`, always has one value per link, in the order of
 ``chain.links``, the fixed and inactive links included.
 
+.. _ug-links:
+
 Links
 -----
 
-IKPy provides several kinds of links, in :mod:`ikpy.link`:
+Every link of a chain is a :class:`~ikpy.link.Joint`: a fixed origin that places the joint relative to the
+previous link, the motion of the joint, then an optional fixed transformation after it. Its frame relative to the
+previous link is
 
+.. code-block:: text
+
+   T(origin_translation) R(origin_rotation) J(q) post_transform
+
+where ``J(q)`` depends on ``joint_type``:
+
+* ``"revolute"`` or ``"continuous"``: the rotation by ``q`` around the ``rotation`` axis;
+* ``"prismatic"``: the translation by ``q`` along the ``translation`` axis;
+* ``"fixed"``: no motion.
+
+The orientation of the origin is given either as roll, pitch, yaw angles, ``origin_orientation`` (the ``rpy`` of
+a URDF ``<origin>``), or as a 3x3 rotation matrix, ``origin_rotation``; both attributes are always available and
+consistent. ``post_transform`` is the identity unless given. ``bounds`` gives the limits of the joint, as a
+``(min, max)`` tuple. A URDF ``mimic`` joint (see :ref:`ug-mimic-joints`) also stores its relation, in
+``mimic_joint``, ``mimic_multiplier`` and ``mimic_offset``.
+
+The frame of a joint is precomputed when it is built: for any joint value ``q``, it is
+``A + q C + sin(q) B + cos(q) D``, with four constant matrices available as ``joint.coefficients`` (an array of
+shape (4, 4, 4)). The kinematics then compute the frames of all the links of a chain at once, as well as their
+exact derivatives, used by the inverse kinematics. The arrays of a joint are read-only: change its geometry by
+assigning its attributes (``joint.origin_translation = [0, 0, 0.3]``), never in place.
+
+Three subclasses describe a joint in another way, and build the same object:
+
+* :class:`~ikpy.link.URDFLink`: a joint described as in a URDF, the one produced by the URDF and BVH parsers
+  (the MJCF parser produces plain :class:`~ikpy.link.Joint` links).
 * :class:`~ikpy.link.OriginLink`: the origin of the chain, a fixed identity transformation. Chains imported
   from a file start with one, named ``Base link``.
-* :class:`~ikpy.link.URDFLink`: a link in the URDF representation, the one produced by the URDF, MJCF and BVH
-  parsers. Its ``origin_translation`` and ``origin_orientation`` (roll, pitch, yaw) place the joint relative
-  to the previous link, and its ``joint_type`` tells how it moves:
-
-  * ``"revolute"`` or ``"continuous"``: a rotation around the ``rotation`` axis;
-  * ``"prismatic"``: a translation along the ``translation`` axis;
-  * ``"fixed"``: no motion.
-
-  ``bounds`` gives the limits of the joint, as a ``(min, max)`` tuple. A URDF ``mimic`` joint (see
-  :ref:`ug-mimic-joints`) also stores its relation, in ``mimic_joint``, ``mimic_multiplier`` and
-  ``mimic_offset``.
 * :class:`~ikpy.link.DHLink`: a revolute link in the Denavit-Hartenberg representation, with the parameters
   ``d``, ``a``, ``alpha`` and ``theta``. ``convention="classic"`` (the default) uses the frame
-  ``Rz(theta) Tz(d) Tx(a) Rx(alpha)``, ``convention="modified"`` uses Craig's convention,
+  ``Rz(theta) Tz(d) Tx(a) Rx(alpha)``, which is the origin ``Tz(d) Rz(theta)``, the rotation about z, then the
+  post transform ``Tx(a) Rx(alpha)``; ``convention="modified"`` uses Craig's convention,
   ``Rx(alpha) Tx(a) Rz(theta) Tz(d)``.
 
 For example, a planar arm described with DH parameters:
@@ -61,9 +81,11 @@ For example, a planar arm described with DH parameters:
        DHLink(name="elbow", a=0.25, bounds=(-3.14, 3.14)),
    ])
 
-If your robot uses another representation, you can subclass :class:`~ikpy.link.Link` and implement
-:meth:`~ikpy.link.Link.get_link_frame_matrix`, which returns the 4x4 frame of the link for a joint value.
-Such links work with the default NumPy backend; the JAX backend only knows the built-in classes.
+If your robot uses another representation, the simplest is to compute its origin and post transform and build
+a :class:`~ikpy.link.Joint`, as :class:`~ikpy.link.DHLink` does. A subclass of :class:`~ikpy.link.Link` that
+implements :meth:`~ikpy.link.Link.get_link_frame_matrix` (the 4x4 frame of the link for a joint value) also
+works with the NumPy backend, more slowly: the inverse kinematics then estimate the Jacobian by finite
+differences. The JAX backend only knows :class:`~ikpy.link.Joint` links.
 
 Creating a chain
 ----------------

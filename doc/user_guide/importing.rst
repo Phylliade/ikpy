@@ -22,16 +22,15 @@ path is unique, so the two names are all it takes to select a chain, in every fo
 
 * ``base`` defaults to the root of the file, and ``tip`` to the only leaf below ``base``. When the tree
   branches below ``base``, the error lists the leaves to choose from.
-* ``tip_offset`` adds a fixed translation at the end of the chain, in the frame of its last joint, as a fixed
+* ``tip_offset`` adds a fixed translation at the end of the chain, in the frame of its last link, as a fixed
   link named ``last_joint``: typically the tool center point.
 * These arguments are keyword-only.
 
 .. note::
 
    Before IKPy 4.3, chains were selected with ``base_elements`` (an ordered list of the link and joint names
-   to follow), ``base_element_type`` and ``last_link_vector``. These still work, with a
-   ``DeprecationWarning`` that shows the equivalent call, and will be removed in IKPy 5.0. ``tip_offset``
-   means the same thing as ``last_link_vector``.
+   to follow), ``base_element_type`` and ``last_link_vector``. They were removed in IKPy 5.0: see
+   :doc:`migrating_to_5`. The JSON files saved with them still load.
 
 The helpers behind this selection, shared by the three parsers, are in :mod:`ikpy.selection`.
 

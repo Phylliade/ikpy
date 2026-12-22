@@ -201,19 +201,24 @@ chain.inverse_kinematics(target_position=target, optimizer_kwargs={"loss": "soft
 The bounds are derived from the limits of the links, so they cannot be set there, and neither can an
 option that `optimizer_budget` or `tol` is already setting.
 
-The JAX backend uses `scipy.optimize.least_squares` with an analytical Jacobian, and takes a few
-options of its own on top:
+Since IKPy 5.0, the JAX backend solves with a Levenberg-Marquardt solver compiled in JAX, several times
+faster than the NumPy backend, and solves all the starting points of a multi-start at once. The former
+solver, `scipy.optimize.least_squares` driven with the JAX Jacobian, stays available with `solver="scipy"`
+and its `scipy_*` options:
 
 ```python
 chain.inverse_kinematics(
     target_position=target,
     backend="jax",
+    solver="scipy",
     optimizer_budget=10,           # Same argument as above
     scipy_method='trf',            # 'trf', 'dogbox', or 'lm'
     scipy_x_scale='jac',           # Auto-scaling (default, recommended)
-    use_analytical_jacobian=True,  # Set False for finite differences
 )
 ```
+
+When the target is not reached (out of reach, or a local minimum), the inverse kinematics emit an
+`ikpy.IKConvergenceWarning`, which explains what to do.
 
 ### When to use JAX vs NumPy
 
@@ -225,7 +230,7 @@ chain.inverse_kinematics(
 | Real-time control | **JAX** (after warmup) |
 | One-off calculations | NumPy (no compilation overhead) |
 
-> **Note**: The first JAX call includes JIT compilation overhead (~1-5s). Subsequent calls are fast.
+> **Note**: The first JAX call includes JIT compilation overhead (about a second). Subsequent calls are fast.
 
 ## Selecting a chain
 
@@ -237,9 +242,9 @@ chain = Chain.from_mjcf_file("ur5e.xml", base="base", tip="wrist_3_link")
 chain = Chain.from_bvh_file("walk.bvh", base="Hips", tip="LeftHand")
 ```
 
-`base` defaults to the root of the file and `tip` to the only leaf below `base`; when the tree branches, the error lists the leaves to choose from. In a URDF, `base` and `tip` can name a link or a joint; when a link and a joint share a name, the name means the link, and `{"name": "left_hand", "type": "joint"}` says otherwise. `tip_offset` adds a fixed translation at the end of the chain, in the frame of its last joint, typically the tool center point.
+`base` defaults to the root of the file and `tip` to the only leaf below `base`; when the tree branches, the error lists the leaves to choose from. In a URDF, `base` and `tip` can name a link or a joint; when a link and a joint share a name, the name means the link, and `{"name": "left_hand", "type": "joint"}` says otherwise. `tip_offset` adds a fixed translation at the end of the chain, in the frame of its last link, typically the tool center point.
 
-The former `base_elements`, `base_element_type` and `last_link_vector` arguments still work with a `DeprecationWarning`, and will be removed in IKPy 5.0.
+The former `base_elements`, `base_element_type` and `last_link_vector` arguments were removed in IKPy 5.0: see [Migrating to IKPy 5.0](https://phylliade.github.io/ikpy/user_guide/migrating_to_5.html).
 
 ## MuJoCo (MJCF) Support
 
@@ -313,10 +318,8 @@ Starting with IKPy v4, Python 3.10 or above is required.
 Starting with IKPy v3.1, only Python 3 is supported. 
 For versions before v3.1, the library can work with both versions of Python \(2.7 and 3.x\).
 
-In terms of dependencies, it requires `numpy` and `scipy`.
-
-
-`sympy` is highly recommended, for fast hybrid computations, that's why it is installed by default.
+In terms of dependencies, it requires `numpy` and `scipy`. Since IKPy 5.0, it no longer needs `sympy`: the
+kinematics of the links are precomputed with numpy.
 
 `matplotlib` is optional: it is used to plot your models \(in 3D\).
 

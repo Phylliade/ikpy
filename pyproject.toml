@@ -14,7 +14,6 @@ requires-python = ">=3.10"
 dependencies = [
   "numpy",
   "scipy",
-  "sympy",
 ]
 keywords = ["inverse-kinematics", "kinematics", "robotics", "urdf", "mjcf", "bvh"]
 classifiers = [

@@ -2,7 +2,14 @@
 .. module:: geometry_utils
 This module contains helper functions used to compute 3D geometric transformations.
 """
+import warnings
+
 import numpy as np
+
+
+def _symbolic_deprecated(name):
+    warnings.warn(f"{name} is deprecated since IKPy 5.0 and will be removed in a future version: the kinematics no "
+                  "longer use sympy, which is no longer installed with IKPy", DeprecationWarning, stacklevel=3)
 
 
 def rx_matrix(theta):
@@ -25,6 +32,7 @@ def rz_matrix(theta):
 
 def symbolic_rz_matrix(symbolic_theta):
     """Matrice symbolique de rotation autour de l'axe Z"""
+    _symbolic_deprecated("symbolic_rz_matrix")
     import sympy
     return sympy.Matrix([
         [sympy.cos(symbolic_theta), -sympy.sin(symbolic_theta), 0],
@@ -49,6 +57,7 @@ def rotation_matrix(phi, theta, psi):
 
 def symbolic_rotation_matrix(phi, theta, symbolic_psi):
     """Return a rotation matrix where psi is symbolic"""
+    _symbolic_deprecated("symbolic_rotation_matrix")
     import sympy
     return sympy.Matrix(rz_matrix(phi)) * sympy.Matrix(rx_matrix(theta)) * symbolic_rz_matrix(symbolic_psi)
 
@@ -76,6 +85,7 @@ def axis_rotation_matrix(axis, theta):
 
 def symbolic_axis_rotation_matrix(axis, symbolic_theta):
     """Returns a rotation matrix around the given axis"""
+    _symbolic_deprecated("symbolic_axis_rotation_matrix")
     import sympy
     [x, y, z] = axis
     c = sympy.cos(symbolic_theta)
@@ -92,6 +102,7 @@ def get_translation_matrix(mu):
 
 def get_symbolic_translation_matrix(mu):
     """Returns a translation matrix of the given mu"""
+    _symbolic_deprecated("get_symbolic_translation_matrix")
     import sympy
     translation_matrix = sympy.eye(4)
     translation_matrix[:3, 3] = mu
