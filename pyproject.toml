@@ -68,3 +68,7 @@ ignore = [
 
 [tool.typos.files]
 extend-exclude = ["doc/_build", "resources", "research", "contrib", "*.ipynb"]
+
+[tool.typos.default.extend-words]
+# Robotis, the maker of the OP3 humanoid
+Robotis = "Robotis"
