@@ -237,7 +237,7 @@ def _parse_joint(joint_elem, compiler_settings, default_settings):
 BALL_JOINT_AXES = (("x", [1.0, 0.0, 0.0]), ("y", [0.0, 1.0, 0.0]), ("z", [0.0, 0.0, 1.0]))
 
 
-def _ball_joint_links(joint_info, origin_translation, origin_rotation):
+def _ball_joint_links(joint_info, origin_translation, origin_rotation, post_transform=None):
     """
     Expand a ball joint into three revolute links, around the X, Y and Z axes of the joint frame, in that order.
 
@@ -258,6 +258,8 @@ def _ball_joint_links(joint_info, origin_translation, origin_rotation):
         Position of the joint in the frame of the previous link
     origin_rotation: numpy.array
         Rotation matrix of the joint frame in the frame of the previous link
+    post_transform: numpy.array
+        The 4x4 transformation from the joint frame back to the body frame, applied after the last link
 
     Returns
     -------
@@ -272,12 +274,12 @@ def _ball_joint_links(joint_info, origin_translation, origin_rotation):
         "origin_rotation": origin_rotation if index == 0 else np.eye(3),
         "rotation": axis,
         "translation": None,
-        "bounds": (-max_angle, max_angle)
+        "bounds": (-max_angle, max_angle),
+        "post_transform": post_transform if index == len(BALL_JOINT_AXES) - 1 else None,
     } for index, (suffix, axis) in enumerate(BALL_JOINT_AXES)]
 
 
-def _traverse_body_tree(defaults, body_elem, compiler_settings, chain_path, base_elements, current_depth=0, follow_first_child=True,
-                        parent_offset=(0, 0, 0)):
+def _traverse_body_tree(defaults, body_elem, compiler_settings, chain_path, base_elements, current_depth=0, follow_first_child=True):
     """
     Recursively traverse the body tree and extract kinematic chain.
 
@@ -299,10 +301,6 @@ def _traverse_body_tree(defaults, body_elem, compiler_settings, chain_path, base
     follow_first_child: bool
         Once the list of names is exhausted, whether to go on with the first child of each body down to a leaf
         (the deprecated behaviour) or to stop
-    parent_offset: tuple
-        Translation from the frame of the last link of the parent body back to the parent body frame: minus the
-        anchor (``pos``) of the parent's last joint. MuJoCo rotates a body around the anchor of its joints without
-        moving the body frame, so the offset is added to this body's position.
 
     Returns
     -------
@@ -323,9 +321,6 @@ def _traverse_body_tree(defaults, body_elem, compiler_settings, chain_path, base
 
     # Parse body transform
     body_pos, body_rotation = _parse_body_transform(body_elem, compiler_settings)
-    body_pos = [body_pos[j] + parent_offset[j] for j in range(3)]
-    # Translation from the frame of this body's last link back to the body frame, for the children
-    child_offset = [0.0, 0.0, 0.0]
 
     # Find joints in this body
     joints = body_elem.findall("joint")
@@ -352,17 +347,16 @@ def _traverse_body_tree(defaults, body_elem, compiler_settings, chain_path, base
             joint_info = _parse_joint(joint_elem, compiler_settings, default_settings)
 
             # MuJoCo moves the body by T(pos) @ J @ T(-pos) for each joint, in order, where pos is the joint anchor
-            # in the body frame. Each link sits at the anchor of its joint: the first one includes the body
-            # transform, the next ones go from the previous anchor to theirs, and the children go back from the
-            # last anchor to the body frame (child_offset).
+            # in the body frame: each joint is a link with the origin T(pos) (after the body transform for the first
+            # one) and the post transform T(-pos). The frame after each joint is then the body frame, as in MuJoCo
             anchor = np.array(joint_info["pos"], dtype=float)
             if i == 0:
                 origin_translation = (np.array(body_pos, dtype=float) + body_rotation @ anchor).tolist()
                 origin_rotation = body_rotation
             else:
-                origin_translation = (anchor + np.array(child_offset)).tolist()
+                origin_translation = anchor.tolist()
                 origin_rotation = np.eye(3)
-            child_offset = (-anchor).tolist()
+            post_transform = geometry.to_transformation_matrix(-anchor, np.eye(3)) if anchor.any() else None
 
             # Map MJCF joint types to IKPy joint types
             # MuJoCo moves the joint by its value minus ref: put the motion by -ref in the origin of the link
@@ -380,17 +374,19 @@ def _traverse_body_tree(defaults, body_elem, compiler_settings, chain_path, base
                 if ref != 0:
                     origin_translation = (np.array(origin_translation) - ref * origin_rotation @ translation_axis).tolist()
             elif joint_info["type"] == "ball":
-                chain_path.extend(_ball_joint_links(joint_info, origin_translation, origin_rotation))
+                chain_path.extend(_ball_joint_links(joint_info, origin_translation, origin_rotation, post_transform))
                 continue
             elif joint_info["type"] == "free":
                 warnings.warn(f"Free joint '{joint_info['name']}' not supported, treating as fixed")
                 ikpy_type = "fixed"
                 rotation_axis = None
                 translation_axis = None
+                post_transform = None
             else:
                 ikpy_type = "fixed"
                 rotation_axis = None
                 translation_axis = None
+                post_transform = None
 
             chain_path.append({
                 "name": joint_info["name"],
@@ -399,7 +395,8 @@ def _traverse_body_tree(defaults, body_elem, compiler_settings, chain_path, base
                 "origin_rotation": origin_rotation,
                 "rotation": rotation_axis,
                 "translation": translation_axis,
-                "bounds": tuple(joint_info["range"])
+                "bounds": tuple(joint_info["range"]),
+                "post_transform": post_transform,
             })
 
     # Find child bodies and traverse
@@ -413,17 +410,7 @@ def _traverse_body_tree(defaults, body_elem, compiler_settings, chain_path, base
         base_elements = None
 
     if next_body is not None:
-        _traverse_body_tree(defaults, next_body, compiler_settings, chain_path, base_elements, current_depth + 1, follow_first_child,
-                            parent_offset=child_offset)
-    elif any(child_offset):
-        # The chain ends in this body: go back from the anchor of its last joint to the body frame
-        chain_path.append({
-            "name": f"{body_name}_frame",
-            "type": "fixed",
-            "origin_translation": child_offset,
-            "origin_rotation": np.eye(3),
-            "bounds": (-np.inf, np.inf)
-        })
+        _traverse_body_tree(defaults, next_body, compiler_settings, chain_path, base_elements, current_depth + 1, follow_first_child)
 
     return True
 
@@ -479,7 +466,7 @@ def get_mjcf_parameters(mjcf_file, base=None, tip=None, tip_offset=None, symboli
         The name of the body where the chain ends; the path from base to tip is found automatically. Defaults
         to the only leaf under base; when there are several, the error lists them.
     tip_offset: numpy.array
-        Optional: a translation added at the end of the chain, in the frame of its last joint (the end-effector
+        Optional: a translation added at the end of the chain, in the frame of the tip body (the end-effector
         offset)
     symbolic: bool
         Use symbolic matrix computations
@@ -491,8 +478,9 @@ def get_mjcf_parameters(mjcf_file, base=None, tip=None, tip_offset=None, symboli
 
     Returns
     -------
-    list[ikpy.link.URDFLink]
-        List of links that can be used to create a Chain
+    list[ikpy.link.Joint]
+        List of links that can be used to create a Chain. The frame after each joint is the frame of its body, as
+        the ``xpos`` and ``xmat`` of MuJoCo
 
     Example
     -------
@@ -544,10 +532,10 @@ def get_mjcf_parameters(mjcf_file, base=None, tip=None, tip_offset=None, symboli
         bodies, _, _ = _mjcf_tree(worldbody)
         _traverse_body_tree(defaults, bodies[path[0]], compiler_settings, chain_path, path, follow_first_child=False)
 
-    # Convert chain_path to URDFLink objects
+    # Convert chain_path to Joint objects
     parameters = []
     for link_info in chain_path:
-        parameters.append(lib_link.URDFLink(
+        parameters.append(lib_link.Joint(
             name=link_info["name"],
             bounds=link_info.get("bounds", (-np.inf, np.inf)),
             origin_translation=link_info["origin_translation"],
@@ -555,12 +543,13 @@ def get_mjcf_parameters(mjcf_file, base=None, tip=None, tip_offset=None, symboli
             rotation=link_info.get("rotation"),
             translation=link_info.get("translation"),
             use_symbolic_matrix=symbolic,
-            joint_type=link_info["type"]
+            joint_type=link_info["type"],
+            post_transform=link_info.get("post_transform"),
         ))
 
     # Add the tip offset if provided
     if tip_offset is not None:
-        parameters.append(lib_link.URDFLink(
+        parameters.append(lib_link.Joint(
             origin_translation=tip_offset,
             origin_orientation=[0, 0, 0],
             rotation=None,

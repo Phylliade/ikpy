@@ -885,12 +885,21 @@ class TestMJCFJointAnchor:
         np.testing.assert_allclose(my_chain.forward_kinematics([0, 0] + angles + [0]), expected, atol=1e-12)
 
     def test_anchor_in_the_last_body(self, tmp_path):
-        """When the chain ends in a body whose joint has an anchor, a fixed link goes back to the body frame"""
+        """When the chain ends in a body whose joint has an anchor, the last frame is still the body frame"""
         my_chain = self._chain(tmp_path, '<joint name="j1" axis="0 0 1"/>', '<joint name="j2" axis="1 0 0" pos="0 0.1 0"/>')
-        assert [link.name for link in my_chain.links] == ["Base link", "base", "j1", "j2", "tip_frame"]
+        assert [link.name for link in my_chain.links] == ["Base link", "base", "j1", "j2"]
         expected = (_mujoco_body_frame([0.1, -0.05, 0.3], [0.5, -0.3, 1.2], [([0, 0, 0], _hinge([0, 0, 1], 0.6))])
                     @ _mujoco_body_frame([0.02, 0.2, 0.1], [0.1, 0.2, 0.3], [([0, 0.1, 0], _hinge([1, 0, 0], -1.1))]))
-        np.testing.assert_allclose(my_chain.forward_kinematics([0, 0, 0.6, -1.1, 0]), expected, atol=1e-12)
+        np.testing.assert_allclose(my_chain.forward_kinematics([0, 0, 0.6, -1.1]), expected, atol=1e-12)
+
+    def test_frames_are_body_frames(self, tmp_path):
+        """The frame after each joint is the frame of its body, as the xpos and xmat of MuJoCo, even with anchors"""
+        my_chain = self._chain(tmp_path, '<joint name="j1" axis="0 0 1" pos="0.05 0 0.1"/>', '<joint name="j2" axis="1 0 0" pos="0 0.1 0"/>')
+        frames = my_chain.forward_kinematics([0, 0, 0.6, -1.1], full_kinematics=True)
+        arm = _mujoco_body_frame([0.1, -0.05, 0.3], [0.5, -0.3, 1.2], [([0.05, 0, 0.1], _hinge([0, 0, 1], 0.6))])
+        np.testing.assert_allclose(frames[2], arm, atol=1e-12)
+        tip = arm @ _mujoco_body_frame([0.02, 0.2, 0.1], [0.1, 0.2, 0.3], [([0, 0.1, 0], _hinge([1, 0, 0], -1.1))])
+        np.testing.assert_allclose(frames[3], tip, atol=1e-12)
 
     def test_no_extra_link_without_anchor(self, tmp_path):
         my_chain = self._chain(tmp_path, '<joint name="j1" axis="0 0 1"/>', '<joint name="j2" axis="1 0 0"/>')

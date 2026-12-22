@@ -111,7 +111,8 @@ inheritance). :func:`ikpy.mjcf.MJCF.get_body_names` and :func:`ikpy.mjcf.MJCF.ge
 elements of a model.
 
 * ``hinge`` and ``slide`` joints become revolute and prismatic links, rotating around their anchor
-  (``pos``) like in MuJoCo.
+  (``pos``) like in MuJoCo. The frame after each joint is the frame of its body, like the ``xpos`` and
+  ``xmat`` of MuJoCo, whatever the anchor.
 * A ``ball`` joint becomes three revolute links, ``<joint>_x``, ``<joint>_y`` and ``<joint>_z``, rotating
   around the axes of the joint frame in that order, each bounded by the joint's ``range``.
   :func:`ikpy.mjcf.utils.ball_joint_angles_to_quat` and :func:`ikpy.mjcf.utils.quat_to_ball_joint_angles`
