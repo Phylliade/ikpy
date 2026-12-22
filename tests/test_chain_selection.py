@@ -23,7 +23,7 @@ BAXTER_LEFT_ARM_ELEMENTS = ["base", "torso_t0", "torso", "left_torso_arm_mount",
 
 
 def names(my_chain):
-    return [link.name for link in my_chain.links]
+    return [link.name for link in my_chain.joints]
 
 
 def write_v1_json(tmp_path, urdf_file, elements, last_link_vector="", name="v1_chain"):
@@ -94,7 +94,7 @@ def test_urdf_base_and_tip_give_the_v1_chain(tmp_path):
     new = chain.Chain.from_urdf_file(BAXTER, base="base", tip="left_gripper")
     v1 = chain.Chain.from_json_file(write_v1_json(tmp_path, BAXTER, BAXTER_LEFT_ARM_ELEMENTS))
     assert names(new) == names(v1)
-    joints = np.linspace(-0.5, 0.6, len(new.links))
+    joints = np.linspace(-0.5, 0.6, len(new.joints))
     np.testing.assert_array_equal(new.forward_kinematics(joints), v1.forward_kinematics(joints))
     assert names(new)[-1] == "left_endpoint"
     assert new.base == "base" and new.tip == "left_gripper"
@@ -160,7 +160,7 @@ def test_urdf_bad_names_raise():
 def test_urdf_tip_offset(tmp_path):
     new = chain.Chain.from_urdf_file(POPPY_TORSO, base="base", tip="r_elbow_y", tip_offset=[0, 0.18, 0])
     assert names(new)[-1] == "last_joint"
-    np.testing.assert_array_equal(new.links[-1].origin_translation, [0, 0.18, 0])
+    np.testing.assert_array_equal(new.joints[-1].origin_translation, [0, 0.18, 0])
     # The v1 elements stop at r_shoulder_y, the first child of each element leads to r_elbow_y
     v1 = chain.Chain.from_json_file(write_v1_json(tmp_path, POPPY_TORSO, ["base", "abs_z", "spine", "bust_y", "bust_motors", "bust_x", "chest", "r_shoulder_y"], [0, 0.18, 0]))
     assert names(new) == names(v1)
@@ -247,6 +247,6 @@ def test_bvh_base_and_tip():
     assert names(chain.Chain.from_bvh_file(SIMPLE_BVH, base="LeftArm"))[-1] == "LeftForeArm_end_site"
     # The motion follows the same selection
     trajectory, _ = BVH.get_bvh_motion(SIMPLE_BVH, base="Hips", tip="LeftForeArm")
-    assert trajectory.shape[1] == len(arm.links)
+    assert trajectory.shape[1] == len(arm.joints)
     with pytest.raises(ValueError, match="not a descendant"):
         chain.Chain.from_bvh_file(SIMPLE_BVH, base="Spine", tip="LeftLeg")

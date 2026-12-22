@@ -67,7 +67,7 @@ def test_ik_from_quaternion_target(resources_path):
     """A quaternion target can be solved with orientation_mode='all'"""
     my_chain = chain.Chain.from_urdf_file(resources_path + "/poppy_ergo.URDF")
     joints = [0, 0.3, -0.4, 0.5, 0.2, -0.3, 0]
-    joints = joints + [0] * (len(my_chain.links) - len(joints))
+    joints = joints + [0] * (len(my_chain.joints) - len(joints))
     frame = my_chain.forward_kinematics(joints)
     quaternion = geometry.rotation_matrix_to_quaternion(frame)
 

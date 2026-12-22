@@ -58,7 +58,7 @@ def torso_right_arm():
         base="base",
         tip="r_elbow_y",
         tip_offset=[0, 0.18, 0],
-        active_links_mask=[
+        active_joints_mask=[
             0, 0, 0, 0, True, True, True, True, True
         ],
         name="poppy_torso_right_arm"
@@ -73,7 +73,7 @@ def torso_left_arm():
         base="base",
         tip="l_elbow_y",
         tip_offset=[0, 0.18, 0],
-        active_links_mask=[
+        active_joints_mask=[
             False, False, False, False, True, True, True, True, True
         ],
         name="poppy_torso_left_arm"

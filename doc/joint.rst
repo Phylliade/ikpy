@@ -1,7 +1,7 @@
-:mod:`ikpy.link` module
+:mod:`ikpy.joint` module
 ----------------------------------------
 
-.. automodule:: ikpy.link
+.. automodule:: ikpy.joint
     :members:
     :undoc-members:
     :show-inheritance:

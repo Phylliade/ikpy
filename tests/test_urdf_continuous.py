@@ -3,7 +3,7 @@ import pytest
 
 # ikpy imports
 from ikpy import chain
-from ikpy.link import URDFLink
+from ikpy.joint import Joint
 from ikpy.urdf import URDF
 
 CONTINUOUS_URDF = """<?xml version="1.0" ?>
@@ -73,20 +73,20 @@ def test_continuous_link_rotates_like_revolute():
         rotation=[0, 0, 1],
         use_symbolic_matrix=False,
     )
-    continuous = URDFLink(joint_type="continuous", **kwargs)
-    revolute = URDFLink(joint_type="revolute", **kwargs)
+    continuous = Joint(joint_type="continuous", **kwargs)
+    revolute = Joint(joint_type="revolute", **kwargs)
 
     for theta in [0.0, 0.3, -1.2, np.pi, 4.0, -7.5]:
         np.testing.assert_almost_equal(
-            continuous.get_link_frame_matrix(theta),
-            revolute.get_link_frame_matrix(theta))
+            continuous.get_frame_matrix(theta),
+            revolute.get_frame_matrix(theta))
 
 
 def test_continuous_link_rejects_translation_axis():
     """A continuous joint is a rotation: passing a translation axis must fail,
     exactly like for a revolute joint"""
     with pytest.raises(ValueError):
-        URDFLink(
+        Joint(
             name="joint",
             origin_translation=[0, 0, 0],
             origin_orientation=[0, 0, 0],
@@ -109,7 +109,7 @@ def test_continuous_chain_forward_kinematics(tmp_path):
         tip_offset=[0.5, 0, 0])
 
     joints = [0, 2.5, 0.4, 0]
-    joints = joints + [0] * (len(continuous_chain.links) - len(joints))
+    joints = joints + [0] * (len(continuous_chain.joints) - len(joints))
     np.testing.assert_almost_equal(
         continuous_chain.forward_kinematics(joints),
         revolute_chain.forward_kinematics(joints))
@@ -122,7 +122,7 @@ def test_continuous_chain_inverse_kinematics(tmp_path):
         **SELECTION,
         tip_offset=[0.5, 0, 0])
 
-    initial = [0] * len(continuous_chain.links)
+    initial = [0] * len(continuous_chain.joints)
     initial[1] = 0.7
     initial[2] = 0.3
     fk = continuous_chain.forward_kinematics(initial)

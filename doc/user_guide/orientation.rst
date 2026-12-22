@@ -26,7 +26,7 @@ Give:
 * ``orientation_mode``: the axis of the tip of the chain that must match this vector, ``"X"``, ``"Y"`` or
   ``"Z"``.
 
-Here, the X axis of Baxter's left arm (relative to its last link) must match the absolute Z axis:
+Here, the X axis of Baxter's left arm (relative to its last joint) must match the absolute Z axis:
 
 .. code-block:: python
 
@@ -90,8 +90,8 @@ two steps:
 
    position_only = chain.inverse_kinematics(target_position)
 
-   # As a starting point: the values of the active links, False for the held ones
-   start = [value if mask is True else False for mask, value in zip(chain.links_mask, position_only)]
+   # As a starting point: the values of the active joints, False for the held ones
+   start = [value if mask is True else False for mask, value in zip(chain.joints_mask, position_only)]
    joints = chain.inverse_kinematics(target_position, target_orientation, orientation_mode="all", initial_position=start)
 
 Several starting points often help too (see :doc:`inverse_kinematics`):

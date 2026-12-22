@@ -11,7 +11,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from ikpy.inverse_kinematics import resolve_optimizer_options, strictly_inside_bounds
-from ikpy.link import Joint
+from ikpy.joint import Joint
 
 # Check if JAX is available
 JAX_AVAILABLE = True
@@ -29,8 +29,8 @@ def extract_chain_parameters(chain):
     Returns
     -------
     dict
-        Dictionary containing all link parameters as JAX arrays: ``coefficients``, the precomputed
-        transformations of the links (n_links, 4, 4, 4), see :attr:`ikpy.link.Joint.coefficients`, and
+        Dictionary containing all joint parameters as JAX arrays: ``coefficients``, the precomputed
+        transformations of the joints (n_joints, 4, 4, 4), see :attr:`ikpy.joint.Joint.coefficients`, and
         the mimic relations
     """
     # Mimic relations, in dependency order (a master always comes before
@@ -38,14 +38,14 @@ def extract_chain_parameters(chain):
     # dep_multipliers[i] * joints[dep_masters[i]] + dep_offsets[i]
     mimic_dependencies = chain.mimic_dependencies
 
-    others = [link.name for link in chain.links if not isinstance(link, Joint)]
+    others = [joint.name for joint in chain.joints if not isinstance(joint, Joint)]
     if others:
-        raise ValueError(f"The JAX backend only knows the ikpy.link.Joint links (URDFLink, DHLink, OriginLink...): "
+        raise ValueError(f"The JAX backend only knows the joints of the class ikpy.joint.Joint (built from a URDF, Joint.from_dh, Joint.origin...): "
                          f"{others} are not. Build them as a Joint, or use the numpy backend")
 
     return {
         'coefficients': jnp.array(chain._coefficients()),
-        'n_links': len(chain.links),
+        'n_joints': len(chain.joints),
         'dep_indices': jnp.array([dep[0] for dep in mimic_dependencies], dtype=jnp.int32),
         'dep_masters': jnp.array([dep[1] for dep in mimic_dependencies], dtype=jnp.int32),
         'dep_multipliers': jnp.array([dep[2] for dep in mimic_dependencies]),
@@ -60,7 +60,7 @@ def apply_mimic_relations(joints, chain_params):
     Parameters
     ----------
     joints: jnp.ndarray
-        Joint parameters (n_links,)
+        Joint parameters (n_joints,)
     chain_params: dict
         Chain parameters extracted by extract_chain_parameters
 
@@ -83,16 +83,16 @@ def apply_mimic_relations(joints, chain_params):
     return jax.lax.fori_loop(0, chain_params['dep_indices'].shape[0], body_fn, joints)
 
 
-def link_frames_jax(joints, chain_params):
-    """The frame of each link relative to the previous one: (n_links, 4, 4)
+def joint_frames_jax(joints, chain_params):
+    """The frame of each joint relative to the previous one: (n_joints, 4, 4)
 
-    Every link is ``W[0] + q W[1] + sin(q) W[2] + cos(q) W[3]``, computed for all the links at once."""
+    Every joint is ``W[0] + q W[1] + sin(q) W[2] + cos(q) W[3]``, computed for all the joints at once."""
     basis = jnp.stack([jnp.ones_like(joints), joints, jnp.sin(joints), jnp.cos(joints)], axis=1)
     return jnp.einsum("nk,nkij->nij", basis, chain_params['coefficients'].astype(joints.dtype))
 
 
-# Above this number of links, the product of the frames is a loop rather than unrolled at compilation
-_UNROLL_MAX_LINKS = 64
+# Above this number of joints, the product of the frames is a loop rather than unrolled at compilation
+_UNROLL_MAX_JOINTS = 64
 
 
 def forward_kinematics_jax(joints, chain_params):
@@ -102,7 +102,7 @@ def forward_kinematics_jax(joints, chain_params):
     Parameters
     ----------
     joints: jnp.ndarray
-        Joint parameters (n_links,)
+        Joint parameters (n_joints,)
     chain_params: dict
         Chain parameters extracted by extract_chain_parameters
 
@@ -112,35 +112,35 @@ def forward_kinematics_jax(joints, chain_params):
         The end-effector transformation matrix
     """
     joints = apply_mimic_relations(joints, chain_params)
-    frames = link_frames_jax(joints, chain_params)
-    n_links = chain_params['n_links']
-    if n_links <= _UNROLL_MAX_LINKS:
+    frames = joint_frames_jax(joints, chain_params)
+    n_joints = chain_params['n_joints']
+    if n_joints <= _UNROLL_MAX_JOINTS:
         frame_matrix = frames[0]
-        for i in range(1, n_links):
+        for i in range(1, n_joints):
             frame_matrix = frame_matrix @ frames[i]
         return frame_matrix
-    return jax.lax.fori_loop(1, n_links, lambda i, frame: frame @ frames[i], frames[0])
+    return jax.lax.fori_loop(1, n_joints, lambda i, frame: frame @ frames[i], frames[0])
 
 
 def forward_kinematics_full_jax(joints, chain_params):
     """
-    Compute forward kinematics for all links using JAX.
+    Compute forward kinematics for all joints using JAX.
 
     Parameters
     ----------
     joints: jnp.ndarray
-        Joint parameters (n_links,)
+        Joint parameters (n_joints,)
     chain_params: dict
         Chain parameters extracted by extract_chain_parameters
 
     Returns
     -------
-    jnp.ndarray (n_links, 4, 4)
-        Transformation matrices for all links
+    jnp.ndarray (n_joints, 4, 4)
+        Transformation matrices for all joints
     """
     joints = apply_mimic_relations(joints, chain_params)
-    frames = link_frames_jax(joints, chain_params)
-    # The frame of link i is frames[0] @ ... @ frames[i]: a prefix product, in about log2(n_links) steps
+    frames = joint_frames_jax(joints, chain_params)
+    # The frame of joint i is frames[0] @ ... @ frames[i]: a prefix product, in about log2(n_joints) steps
     return jax.lax.associative_scan(jnp.matmul, frames)
 
 
@@ -247,9 +247,9 @@ class JaxKinematicsCache:
         """
         self.chain = chain
         self.chain_params = extract_chain_parameters(chain)
-        self.active_links_mask = jnp.array(chain.active_links_mask)
-        self.active_indices = jnp.where(self.active_links_mask)[0]
-        self.n_active = int(jnp.sum(self.active_links_mask))
+        self.active_joints_mask = jnp.array(chain.active_joints_mask)
+        self.active_indices = jnp.where(self.active_joints_mask)[0]
+        self.n_active = int(jnp.sum(self.active_joints_mask))
         self._precompile = precompile
 
         # Determine dtype based on JAX configuration
@@ -261,10 +261,10 @@ class JaxKinematicsCache:
         self._dtype = jnp.float64 if self._use_float64 else jnp.float32
 
         # Store bounds
-        bounds_list = [link.bounds for link in chain.links]
+        bounds_list = [joint.bounds for joint in chain.joints]
         lower_bounds = []
         upper_bounds = []
-        for mask, bounds in zip(chain.active_links_mask, bounds_list):
+        for mask, bounds in zip(chain.active_joints_mask, bounds_list):
             if mask:
                 lower_bounds.append(bounds[0] if np.isfinite(bounds[0]) else -np.pi * 2)
                 upper_bounds.append(bounds[1] if np.isfinite(bounds[1]) else np.pi * 2)
@@ -276,7 +276,7 @@ class JaxKinematicsCache:
         self._fk_full_fn = partial(forward_kinematics_full_jax, chain_params=self.chain_params)
 
         # Dummy inputs for AOT compilation
-        self._dummy_joints = jnp.zeros(self.chain_params['n_links'], dtype=self._dtype)
+        self._dummy_joints = jnp.zeros(self.chain_params['n_joints'], dtype=self._dtype)
 
         if precompile:
             # AOT compilation using lower/compile
@@ -371,7 +371,7 @@ class JaxKinematicsCache:
                 result = self._fk_full_compiled(joints)
             else:
                 result = self._fk_full_jit(joints)
-            return [np.array(result[i]) for i in range(self.chain_params['n_links'])]
+            return [np.array(result[i]) for i in range(self.chain_params['n_joints'])]
         else:
             if self._fk_compiled is not None:
                 return np.array(self._fk_compiled(joints))
@@ -386,7 +386,7 @@ class JaxKinematicsCache:
 
     def active_from_full(self, joints):
         """Extract active joints from full joint array"""
-        return jnp.array(joints, dtype=self._dtype)[self.active_links_mask]
+        return jnp.array(joints, dtype=self._dtype)[self.active_joints_mask]
 
     # The defaults of the scipy solver, used when an argument is not given
     _SCIPY_DEFAULTS = {"use_analytical_jacobian": True, "scipy_method": "trf", "scipy_x_scale": "jac",
@@ -432,13 +432,13 @@ class JaxKinematicsCache:
         Parameters
         ----------
         target_frame: np.ndarray (4, 4)
-        starts: np.ndarray (n_starts, n_links)
-            The starting points, held links included
+        starts: np.ndarray (n_starts, n_joints)
+            The starting points, held joints included
         orientation_mode, no_position, tol, optimizer_budget: see :meth:`inverse_kinematics`
 
         Returns
         -------
-        np.ndarray (n_starts, n_links)
+        np.ndarray (n_starts, n_joints)
             The solution reached from each starting point
         """
         starts = jnp.array(starts, dtype=self._dtype)
@@ -505,7 +505,7 @@ class JaxKinematicsCache:
         if orientation_mode is None and no_position:
             raise ValueError("Unable to optimize against neither position or orientation")
         if initial_position is None:
-            initial_position = np.zeros(len(self.chain.links))
+            initial_position = np.zeros(len(self.chain.joints))
 
         if solver == "scipy":
             if joint_motion_weight is not None:
@@ -550,7 +550,7 @@ class JaxKinematicsCache:
             # than a jitted one, which counts for scipy, calling them from Python at every iteration
             res_fn = self._create_residual_function(orientation_mode, no_position)
             dummy = (jnp.zeros(self.n_active, dtype=self._dtype), jnp.eye(4, dtype=self._dtype),
-                     jnp.zeros(self.chain_params['n_links'], dtype=self._dtype))
+                     jnp.zeros(self.chain_params['n_joints'], dtype=self._dtype))
             residual_fn = self._ik_residuals[key] = jax.jit(res_fn).lower(*dummy).compile()
             jacobian_fn = self._ik_jacobian[key] = jax.jit(jax.jacfwd(res_fn)).lower(*dummy).compile()
 

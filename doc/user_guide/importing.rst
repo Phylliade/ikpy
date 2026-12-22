@@ -22,8 +22,8 @@ path is unique, so the two names are all it takes to select a chain, in every fo
 
 * ``base`` defaults to the root of the file, and ``tip`` to the only leaf below ``base``. When the tree
   branches below ``base``, the error lists the leaves to choose from.
-* ``tip_offset`` adds a fixed translation at the end of the chain, in the frame of its last link, as a fixed
-  link named ``last_joint``: typically the tool center point.
+* ``tip_offset`` adds a fixed translation at the end of the chain, in the frame of its last joint, as a fixed
+  joint named ``last_joint``: typically the tool center point.
 * These arguments are keyword-only.
 
 .. note::
@@ -47,8 +47,9 @@ URDF and IKPy conventions
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
 A URDF robot is made of links and joints: each joint represents a motor, and connects two links, its parent
-link and its child link. Be careful: the *links* of IKPy (as in the Matlab robotics toolbox) correspond to
-the URDF *joints*.
+link and its child link. The chain of IKPy is made of the URDF *joints*: each one becomes a
+:class:`~ikpy.joint.Joint`, while the URDF links only serve to select the chain. (Before IKPy 5.0, the joints of
+IKPy were called links, as in the Matlab robotics toolbox.)
 
 Here is a robot arm in the URDF style:
 
@@ -56,7 +57,8 @@ Here is a robot arm in the URDF style:
    :alt: A robot arm in the URDF convention
 
 In the URDF style, the robot begins and ends with a URDF link, which has no counterpart in the IKPy
-representation. That is why IKPy adds a link at the beginning of the chain (the origin link, ``Base link``),
+representation. That is why IKPy adds a joint at the beginning of the chain (the origin joint,
+:meth:`Joint.origin() <ikpy.joint.Joint.origin>`, named ``Base link``),
 and, with ``tip_offset``, one at the end:
 
 .. image:: https://raw.githubusercontent.com/Phylliade/ikpy/master/tutorials/assets/ikpy-convention.png
@@ -71,7 +73,7 @@ Supported elements
 
 * ``revolute``, ``continuous`` (a revolute joint without limits), ``prismatic`` and ``fixed`` joints.
   ``floating`` and ``planar`` joints are treated as fixed, with a warning, as KDL does.
-* Joint limits become the bounds of the links.
+* Joint limits become the bounds of the joints.
 * A joint without ``<axis>`` uses the URDF default axis (1, 0, 0); a non-unit axis is normalized with a
   warning.
 * ``mimic`` joints: see :ref:`ug-mimic-joints`.
@@ -109,10 +111,10 @@ The parser supports the MuJoCo compiler settings and default classes (including 
 inheritance). :func:`ikpy.mjcf.MJCF.get_body_names` and :func:`ikpy.mjcf.MJCF.get_joint_names` list the
 elements of a model.
 
-* ``hinge`` and ``slide`` joints become revolute and prismatic links, rotating around their anchor
+* ``hinge`` and ``slide`` joints become revolute and prismatic joints, rotating around their anchor
   (``pos``) like in MuJoCo. The frame after each joint is the frame of its body, like the ``xpos`` and
   ``xmat`` of MuJoCo, whatever the anchor.
-* A ``ball`` joint becomes three revolute links, ``<joint>_x``, ``<joint>_y`` and ``<joint>_z``, rotating
+* A ``ball`` joint becomes three revolute joints, ``<joint>_x``, ``<joint>_y`` and ``<joint>_z``, rotating
   around the axes of the joint frame in that order, each bounded by the joint's ``range``.
   :func:`ikpy.mjcf.utils.ball_joint_angles_to_quat` and :func:`ikpy.mjcf.utils.quat_to_ball_joint_angles`
   convert their angles to and from the ``(w, x, y, z)`` quaternion of the joint in MuJoCo's ``qpos``:
@@ -122,7 +124,7 @@ elements of a model.
      from ikpy.mjcf import utils as mjcf_utils
 
      angles = chain.inverse_kinematics(target_position)
-     i = [link.name for link in chain.links].index("shoulder_x")
+     i = [joint.name for joint in chain.joints].index("shoulder_x")
      quat = mjcf_utils.ball_joint_angles_to_quat(angles[i:i + 3])
 
 * ``free`` joints are treated as fixed.
@@ -144,11 +146,11 @@ one joint vector per frame, to replay on it:
    trajectory, frame_time = BVH.get_bvh_motion("walk.bvh", base="Hips", tip="LeftHand", scale=0.01)
    hand_frames = [chain.forward_kinematics(joints) for joints in trajectory]
 
-Each channel of a joint becomes one link (``Hips_Zrotation``, ``Hips_Xrotation``...), so the chain follows
-the exact rotation order of the file, and the zero joint vector is the rest pose of the skeleton. BVH files
-have no unit: ``scale`` converts them to meters. :func:`ikpy.bvh.BVH.get_joint_names` lists the joints of a
-file. The position channels (such as the position of the hips) are prismatic links without bounds, held at
-0 by default (see :ref:`ug-active-links-mask`).
+Each channel of a BVH joint becomes one joint of the chain (``Hips_Zrotation``, ``Hips_Xrotation``...), so
+the chain follows the exact rotation order of the file, and the zero joint vector is the rest pose of the
+skeleton. BVH files have no unit: ``scale`` converts them to meters. :func:`ikpy.bvh.BVH.get_joint_names` lists
+the joints of a file. The position channels (such as the position of the hips) are prismatic joints without
+bounds, held at 0 by default (see :ref:`ug-active-joints-mask`).
 
 .. _ug-precreated-chains:
 
@@ -170,7 +172,8 @@ several robots (Baxter, Pepper, Poppy...), instead of creating them by hand:
    :alt: The chains of Baxter
 
 A JSON chain lives next to its URDF file: it stores the name of that file, the selection (``base``, ``tip``,
-``tip_offset``) and the ``active_links_mask``. ``to_json_file`` writes it in the directory of the URDF, named
+``tip_offset``) and the ``active_joints_mask`` (named ``active_links_mask`` in the files written before IKPy
+5.0, which still load). ``to_json_file`` writes it in the directory of the URDF, named
 after the chain. The ``generate_chains.py`` scripts of the ``resources`` directory show how the bundled
 chains were created. See the
 `Baxter <https://github.com/Phylliade/ikpy/blob/master/tutorials/Precreated%20chain%20-%20Baxter.ipynb>`_

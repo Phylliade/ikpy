@@ -17,11 +17,11 @@ def test_urdf_chain(resources_path, interactive):
         base="base",
         tip="r_elbow_y",
         tip_offset=[0, 0.18, 0],
-        active_links_mask=[
+        active_joints_mask=[
             False, False, False, False, True, True, True, True, True
         ])
 
-    joints = [0] * len(chain1.links)
+    joints = [0] * len(chain1.joints)
     joints[-4] = 0
     fig, ax = plot.init_3d_figure()
     chain1.plot(joints, ax)

@@ -37,11 +37,11 @@ def test_non_unit_axis_is_normalized(tmp_path):
     with pytest.warns(UserWarning, match="non-unit axis"):
         scaled = chain.Chain.from_urdf_file(_write(tmp_path, _urdf("revolute", '<axis xyz="0 0 2"/>')))
     unit = chain.Chain.from_urdf_file(_write(tmp_path, _urdf("revolute", '<axis xyz="0 0 1"/>'), "unit.urdf"))
-    np.testing.assert_allclose(scaled.links[1].rotation, [0, 0, 1])
+    np.testing.assert_allclose(scaled.joints[1].rotation, [0, 0, 1])
     np.testing.assert_allclose(scaled.forward_kinematics([0, 0.7]), unit.forward_kinematics([0, 0.7]))
     with pytest.warns(UserWarning, match="non-unit axis"):
         prismatic = chain.Chain.from_urdf_file(_write(tmp_path, _urdf("prismatic", '<axis xyz="3 0 4"/>')))
-    np.testing.assert_allclose(prismatic.links[1].translation, [0.6, 0, 0.8])
+    np.testing.assert_allclose(prismatic.joints[1].translation, [0.6, 0, 0.8])
     with pytest.raises(ValueError, match="zero axis"):
         chain.Chain.from_urdf_file(_write(tmp_path, _urdf("revolute", '<axis xyz="0 0 0"/>')))
 
@@ -50,7 +50,7 @@ def test_non_unit_axis_is_normalized(tmp_path):
 def test_floating_and_planar_joints_are_fixed_like_kdl(tmp_path, joint_type):
     with pytest.warns(UserWarning, match="treated as a fixed joint, as KDL does"):
         my_chain = chain.Chain.from_urdf_file(_write(tmp_path, _urdf(joint_type, '<axis xyz="0 0 1"/>')))
-    assert my_chain.links[1].joint_type == "fixed"
+    assert my_chain.joints[1].joint_type == "fixed"
     np.testing.assert_allclose(my_chain.forward_kinematics([0, 0])[:3, 3], [0, 0, 0.5])
 
 
@@ -68,11 +68,11 @@ def test_xacro_files_are_refused_with_a_hint(tmp_path):
 def test_panda_loads_with_mimic_and_safety_elements():
     """Every chain of the Panda loads; the mimic finger is a prismatic link whose master is on the other finger"""
     arm = chain.Chain.from_urdf_file(PANDA, base="panda_link0", tip="panda_hand")
-    assert [link.name for link in arm.links][1:] == ["panda_joint1", "panda_joint2", "panda_joint3", "panda_joint4", "panda_joint5", "panda_joint6", "panda_joint7", "panda_joint8", "panda_hand_joint"]
-    assert arm.links[1].bounds == (-2.9671, 2.9671)
+    assert [link.name for link in arm.joints][1:] == ["panda_joint1", "panda_joint2", "panda_joint3", "panda_joint4", "panda_joint5", "panda_joint6", "panda_joint7", "panda_joint8", "panda_hand_joint"]
+    assert arm.joints[1].bounds == (-2.9671, 2.9671)
     with pytest.warns(UserWarning, match="not part of this chain"):
         finger = chain.Chain.from_urdf_file(PANDA, base="panda_hand", tip="panda_rightfinger")
-    assert finger.links[-1].joint_type == "prismatic"
+    assert finger.joints[-1].joint_type == "prismatic"
     joints = [0, 0.3, -0.5, 0.2, -1.8, 0.1, 1.5, 0.4, 0, 0]
     np.testing.assert_allclose(arm.forward_kinematics(joints)[:3, 3], arm.forward_kinematics(joints)[:3, 3])
     with pytest.raises(ValueError, match="Several links"):
@@ -115,14 +115,14 @@ def _mimic_chain(tmp_path, **kwargs):
 
 def test_mimic_attributes_are_parsed(tmp_path):
     my_chain = _mimic_chain(tmp_path)
-    assert my_chain.links[1].mimic_joint is None
-    assert my_chain.links[2].mimic_joint == "joint1"
-    assert my_chain.links[2].mimic_multiplier == 2.0
-    assert my_chain.links[2].mimic_offset == 0.1
+    assert my_chain.joints[1].mimic_joint is None
+    assert my_chain.joints[2].mimic_joint == "joint1"
+    assert my_chain.joints[2].mimic_multiplier == 2.0
+    assert my_chain.joints[2].mimic_offset == 0.1
     # A joint can mimic another mimicking joint
-    assert my_chain.links[3].mimic_joint == "joint2"
-    assert my_chain.links[3].mimic_multiplier == -1.0
-    assert my_chain.links[3].mimic_offset == 0.05
+    assert my_chain.joints[3].mimic_joint == "joint2"
+    assert my_chain.joints[3].mimic_multiplier == -1.0
+    assert my_chain.joints[3].mimic_offset == 0.05
 
 
 def test_mimic_joints_are_not_active(tmp_path):
@@ -131,12 +131,12 @@ def test_mimic_joints_are_not_active(tmp_path):
         warnings.filterwarnings("error", message=".*mimic.*")
         my_chain = _mimic_chain(tmp_path)
     # Only joint1 is active: the origin is a fixed link, held at 0 by default, and joint2 and joint3 are derived
-    assert list(my_chain.active_links_mask) == [False, True, False, False]
+    assert list(my_chain.active_joints_mask) == [False, True, False, False]
     assert [dep[0] for dep in my_chain.mimic_dependencies] == [2, 3]
     # Asking explicitly for a mimicking joint to be active is overridden, with a warning
     with pytest.warns(UserWarning, match="mimics joint joint1 but is set as active"):
-        my_chain = _mimic_chain(tmp_path, active_links_mask=[True, True, True, False])
-    assert list(my_chain.active_links_mask) == [True, True, False, False]
+        my_chain = _mimic_chain(tmp_path, active_joints_mask=[True, True, True, False])
+    assert list(my_chain.active_joints_mask) == [True, True, False, False]
 
 
 def test_mimic_values_are_derived_in_forward_kinematics(tmp_path):
@@ -188,7 +188,7 @@ def test_mimic_master_outside_the_chain_warns_and_keeps_the_joint():
     with pytest.warns(UserWarning, match="not part of this chain"):
         finger = chain.Chain.from_urdf_file(PANDA, base="panda_hand", tip="panda_rightfinger")
     assert finger.mimic_dependencies == []
-    assert finger.links[-1].joint_type == "prismatic"
+    assert finger.joints[-1].joint_type == "prismatic"
     # The value given in the joints vector is used as it is
     np.testing.assert_allclose(finger.forward_kinematics([0, 0.04])[:3, 3] - finger.forward_kinematics([0, 0])[:3, 3], 0.04 * np.array([0, -1, 0]), atol=1e-12)
 
@@ -198,8 +198,8 @@ def test_pepper_phalanges_mimic_a_master_outside_the_chain():
     # the phalanges are not degrees of freedom, so none of them is an optimization variable
     with pytest.warns(UserWarning, match="RFinger1[123] mimics joint RHand, which is not part of this chain"):
         finger = chain.Chain.from_urdf_file(PEPPER, base="r_wrist", tip="RFinger13_link")
-    assert [link.name for link in finger.links][1:] == ["RFinger11", "RFinger12", "RFinger13"]
-    assert list(finger.active_links_mask) == [False, False, False, False]
+    assert [link.name for link in finger.joints][1:] == ["RFinger11", "RFinger12", "RFinger13"]
+    assert list(finger.active_joints_mask) == [False, False, False, False]
     assert finger.mimic_dependencies == []
     # The chain still works with the values given for the phalanges, here 0.87 times a hand opening of 0.5
     closed, bent = finger.forward_kinematics([0, 0, 0, 0]), finger.forward_kinematics([0] + [0.872665 * 0.5] * 3)
@@ -217,10 +217,10 @@ def test_mimic_limits_narrow_the_bounds_of_the_master(tmp_path):
     assert MIMIC_LIMITS_URDF.count("<limit") == 3
     my_chain = chain.Chain.from_urdf_file(_write(tmp_path, MIMIC_LIMITS_URDF, "mimic_limits.urdf"))
     # joint3 = -joint2 + 0.05 within [-1, 1] means joint2 within [-0.95, 1.05], intersected with its own [-0.5, 1.5]
-    np.testing.assert_allclose(my_chain.links[2].bounds, (-0.5, 1.05))
+    np.testing.assert_allclose(my_chain.joints[2].bounds, (-0.5, 1.05))
     # joint2 = 2 * joint1 + 0.1 within [-0.5, 1.05] means joint1 within [-0.3, 0.475], tighter than its own [-1, 1]
-    np.testing.assert_allclose(my_chain.links[1].bounds, (-0.3, 0.475))
-    assert my_chain.links[3].bounds == (-1, 1)
+    np.testing.assert_allclose(my_chain.joints[1].bounds, (-0.3, 0.475))
+    assert my_chain.joints[3].bounds == (-1, 1)
     # The optimizer honours them: a target that would need joint1 = 0.9 stops at the bound
     plain = chain.Chain.from_urdf_file(_write(tmp_path, MIMIC_URDF, "mimic.urdf"))
     target = plain.forward_kinematics(plain.active_to_full([0, 0.9], [0, 0, 0, 0]))
@@ -234,4 +234,4 @@ def test_mimic_limits_that_contradict_the_master_are_ignored(tmp_path):
     urdf = MIMIC_LIMITS_URDF.replace('<limit lower="-0.5" upper="1.5"/>', '<limit lower="5" upper="6"/>')
     with pytest.warns(UserWarning, match="cannot both be satisfied"):
         my_chain = chain.Chain.from_urdf_file(_write(tmp_path, urdf, "mimic_contradiction.urdf"))
-    assert my_chain.links[1].bounds == (-1, 1)
+    assert my_chain.joints[1].bounds == (-1, 1)

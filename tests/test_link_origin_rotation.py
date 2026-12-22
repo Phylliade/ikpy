@@ -6,7 +6,7 @@ from scipy.spatial.transform import Rotation
 
 from ikpy import JAX_AVAILABLE
 from ikpy.chain import Chain
-from ikpy.link import OriginLink, URDFLink
+from ikpy.joint import Joint
 from ikpy.utils import geometry
 
 # Pitch close to +-90 degrees: the singularity of roll, pitch, yaw angles
@@ -20,50 +20,50 @@ NEAR_POLE_ANGLES = [
 @pytest.mark.parametrize("symbolic", [False, True])
 def test_rotation_and_rpy_give_the_same_link(symbolic):
     angles = [0.3, -0.5, 1.2]
-    from_rpy = URDFLink("a", [0.1, 0.2, 0.3], angles, rotation=[0, 0, 1], use_symbolic_matrix=symbolic)
-    from_matrix = URDFLink("b", [0.1, 0.2, 0.3], origin_rotation=geometry.rpy_matrix(*angles), rotation=[0, 0, 1],
+    from_rpy = Joint("a", [0.1, 0.2, 0.3], angles, rotation=[0, 0, 1], use_symbolic_matrix=symbolic)
+    from_matrix = Joint("b", [0.1, 0.2, 0.3], origin_rotation=geometry.rpy_matrix(*angles), rotation=[0, 0, 1],
                            use_symbolic_matrix=symbolic)
-    np.testing.assert_allclose(from_matrix.get_link_frame_matrix(0.8), from_rpy.get_link_frame_matrix(0.8), atol=1e-15)
+    np.testing.assert_allclose(from_matrix.get_frame_matrix(0.8), from_rpy.get_frame_matrix(0.8), atol=1e-15)
     np.testing.assert_allclose(from_matrix.origin_orientation, angles, atol=1e-12)
     np.testing.assert_allclose(from_rpy.origin_rotation, geometry.rpy_matrix(*angles))
 
 
 def test_origin_orientation_keeps_the_given_angles():
-    link = URDFLink("a", [0, 0, 0], [0.1, 0.2, 0.3], rotation=[0, 0, 1])
+    link = Joint("a", [0, 0, 0], [0.1, 0.2, 0.3], rotation=[0, 0, 1])
     np.testing.assert_array_equal(link.origin_orientation, [0.1, 0.2, 0.3])
 
 
 def test_default_orientation_is_identity():
-    link = URDFLink("a", [0, 0, 1], rotation=[0, 0, 1])
+    link = Joint("a", [0, 0, 1], rotation=[0, 0, 1])
     np.testing.assert_array_equal(link.origin_rotation, np.eye(3))
     np.testing.assert_array_equal(link.origin_orientation, [0, 0, 0])
 
 
 def test_setting_one_representation_updates_the_other():
-    link = URDFLink("a", [0, 0, 0], [0, 0, 0], rotation=[0, 0, 1], use_symbolic_matrix=False)
+    link = Joint("a", [0, 0, 0], [0, 0, 0], rotation=[0, 0, 1], use_symbolic_matrix=False)
     link.origin_orientation = [0, 0, np.pi / 2]
     np.testing.assert_allclose(link.origin_rotation, geometry.rz_matrix(np.pi / 2), atol=1e-15)
     link.origin_rotation = geometry.rx_matrix(0.4)
     np.testing.assert_allclose(link.origin_orientation, [0.4, 0, 0], atol=1e-15)
-    np.testing.assert_allclose(link.get_link_frame_matrix(0)[:3, :3], geometry.rx_matrix(0.4), atol=1e-15)
+    np.testing.assert_allclose(link.get_frame_matrix(0)[:3, :3], geometry.rx_matrix(0.4), atol=1e-15)
 
 
 def test_both_representations_are_rejected():
     with pytest.raises(ValueError, match="not both"):
-        URDFLink("a", [0, 0, 0], [0, 0, 0], origin_rotation=np.eye(3), rotation=[0, 0, 1])
+        Joint("a", [0, 0, 0], [0, 0, 0], origin_rotation=np.eye(3), rotation=[0, 0, 1])
 
 
 def test_origin_rotation_must_be_3x3():
     with pytest.raises(ValueError, match="3x3"):
-        URDFLink("a", [0, 0, 0], origin_rotation=np.eye(4), rotation=[0, 0, 1])
+        Joint("a", [0, 0, 0], origin_rotation=np.eye(4), rotation=[0, 0, 1])
 
 
 def _near_pole_chain(angles, symbolic):
     rotation = Rotation.from_euler("xyz", angles).as_matrix()
     links = [
-        OriginLink(),
-        URDFLink("base", [1, 2, 3], origin_rotation=rotation, joint_type="fixed", use_symbolic_matrix=symbolic),
-        URDFLink("tool", [0.7, 0.2, -0.1], [0, 0, 0], joint_type="fixed", use_symbolic_matrix=symbolic),
+        Joint.origin(),
+        Joint("base", [1, 2, 3], origin_rotation=rotation, joint_type="fixed", use_symbolic_matrix=symbolic),
+        Joint("tool", [0.7, 0.2, -0.1], [0, 0, 0], joint_type="fixed", use_symbolic_matrix=symbolic),
     ]
     expected = np.eye(4)
     expected[:3, :3] = rotation
@@ -118,4 +118,4 @@ def test_mjcf_near_pole_body(tmp_path, angles, orientation):
     expected = np.eye(4)
     expected[:3, :3] = matrix
     expected[:3, 3] = np.array([1, 2, 3]) + matrix @ np.array([0.7, 0.2, -0.1])
-    np.testing.assert_allclose(chain.forward_kinematics(np.zeros(len(chain.links))), expected, atol=1e-12, rtol=0)
+    np.testing.assert_allclose(chain.forward_kinematics(np.zeros(len(chain.joints))), expected, atol=1e-12, rtol=0)

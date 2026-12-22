@@ -111,7 +111,7 @@ def resolve_optimizer_options(optimizer, optimizer_budget=None, tol=None, optimi
     options = dict(optimizer_kwargs) if optimizer_kwargs is not None else {}
 
     if "bounds" in options:
-        # The bounds come from the limits of the links, so letting them through would silently
+        # The bounds come from the limits of the joints, so letting them through would silently
         # detach the solution from the chain it is supposed to describe
         raise ValueError("The bounds are derived from the chain and cannot be overridden in optimizer_kwargs")
 
@@ -144,7 +144,7 @@ def target_error(chain, joints, target_frame, orientation_mode=None, no_position
     chain: ikpy.chain.Chain
         The chain
     joints: numpy.array
-        A configuration of the chain, one value per link
+        A configuration of the chain, one value per joint
     target_frame: numpy.array
         The 4x4 target frame
     orientation_mode: str
@@ -176,10 +176,10 @@ def target_error(chain, joints, target_frame, orientation_mode=None, no_position
 def sample_initial_positions(chain, n_samples, seed=None, around=None, radius=None, spread=None):
     """Draw starting points for the inverse kinematics, inside the joint limits
 
-    Each active link is drawn uniformly within its bounds. A revolute link without a bound on one side or both
+    Each active joint is drawn uniformly within its bounds. A revolute joint without a bound on one side or both
     is drawn within a full turn, which covers every orientation: ``[-pi, pi]``, or from its finite bound. An
-    active prismatic link always has finite bounds, see :class:`ikpy.chain.Chain`. The held links take the value
-    given in the active_links_mask, the other inactive links 0.
+    active prismatic joint always has finite bounds, see :class:`ikpy.chain.Chain`. The held joints take the value
+    given in the active_joints_mask, the other inactive joints 0.
 
     Parameters
     ----------
@@ -190,19 +190,19 @@ def sample_initial_positions(chain, n_samples, seed=None, around=None, radius=No
     seed: int or numpy.random.Generator
         Optional : the seed of the random draws, for reproducibility
     around: numpy.array
-        Deprecated : a configuration whose values the inactive links take. Give the value of the held links in
-        the active_links_mask instead. With `radius`, the active links are drawn within
+        Deprecated : a configuration whose values the inactive joints take. Give the value of the held joints in
+        the active_joints_mask instead. With `radius`, the active joints are drawn within
         ``[around - radius, around + radius]``, clipped to their bounds
     radius: float
         Deprecated : see `around`
     spread: float
-        Deprecated : with `around` or `radius`, the half-width of the range of a link without a bound, ``pi`` by
+        Deprecated : with `around` or `radius`, the half-width of the range of a joint without a bound, ``pi`` by
         default
 
     Returns
     -------
     numpy.array
-        The starting points, of shape (n_samples, n_links), each one inside the bounds of the links
+        The starting points, of shape (n_samples, n_joints), each one inside the bounds of the joints
     """
     if n_samples < 1:
         raise ValueError(f"n_samples must be at least 1, got {n_samples}")
@@ -210,19 +210,19 @@ def sample_initial_positions(chain, n_samples, seed=None, around=None, radius=No
         raise ValueError("radius needs a configuration to draw around")
     legacy = around is not None or radius is not None or spread is not None
     if legacy:
-        warnings.warn("around, radius and spread are deprecated: give the values of the held links in the active_links_mask, and the starting points to keep in initial_position", FutureWarning, stacklevel=3)
+        warnings.warn("around, radius and spread are deprecated: give the values of the held joints in the active_joints_mask, and the starting points to keep in initial_position", FutureWarning, stacklevel=3)
         if spread is None:
             spread = np.pi
     rng = np.random.default_rng(seed)
-    center = np.zeros(len(chain.links)) if around is None else np.array(around, dtype=float)
+    center = np.zeros(len(chain.joints)) if around is None else np.array(around, dtype=float)
     held = ~np.isnan(chain.fixed_values)
     center[held] = chain.fixed_values[held]
     samples = np.tile(center, (n_samples, 1))
     unbounded_prismatic = []
-    for index, (active, link) in enumerate(zip(chain.active_links_mask, chain.links)):
+    for index, (active, joint) in enumerate(zip(chain.active_joints_mask, chain.joints)):
         if not active:
             continue
-        lower, upper = link.bounds
+        lower, upper = joint.bounds
         if legacy:
             sampling_center = np.clip(center[index], lower, upper)
             if radius is not None:
@@ -235,8 +235,8 @@ def sample_initial_positions(chain, n_samples, seed=None, around=None, radius=No
         elif np.isfinite(lower) and np.isfinite(upper):
             pass
         else:
-            if link.joint_type == "prismatic":
-                unbounded_prismatic.append(link.name)
+            if joint.joint_type == "prismatic":
+                unbounded_prismatic.append(joint.name)
             if np.isfinite(lower):
                 upper = lower + 2 * np.pi
             elif np.isfinite(upper):
@@ -245,7 +245,7 @@ def sample_initial_positions(chain, n_samples, seed=None, around=None, radius=No
                 lower, upper = -np.pi, np.pi
         samples[:, index] = rng.uniform(lower, upper, n_samples)
     if unbounded_prismatic:
-        raise ValueError(f"The active prismatic links {unbounded_prismatic} have no bound on one side or both, so no range to draw starting points from: give them bounds, hold them in the active_links_mask, or give the starting points")
+        raise ValueError(f"The active prismatic joints {unbounded_prismatic} have no bound on one side or both, so no range to draw starting points from: give them bounds, hold them in the active_joints_mask, or give the starting points")
     return samples
 
 
@@ -255,11 +255,11 @@ def strictly_inside_bounds(x0, bounds, margin=1e-3):
     Parameters
     ----------
     x0: numpy.array
-        The starting point, one value per active link
+        The starting point, one value per active joint
     bounds: numpy.array
-        The bounds of the active links, of shape (n_links, 2)
+        The bounds of the active joints, of shape (n_joints, 2)
     margin: float
-        The distance kept from each finite bound, shrunk when the range of a link is narrower
+        The distance kept from each finite bound, shrunk when the range of a joint is narrower
 
     Returns
     -------
@@ -283,7 +283,7 @@ def strictly_inside_bounds(x0, bounds, margin=1e-3):
     high = np.where(np.isfinite(upper), upper - margins, np.inf)
     outside = (x0 < lower) | (x0 > upper)
     if np.any(outside):
-        warnings.warn(f"The initial position is outside the bounds of the links {np.flatnonzero(outside).tolist()}: it is clipped to the bounds")
+        warnings.warn(f"The initial position is outside the bounds of the joints {np.flatnonzero(outside).tolist()}: it is clipped to the bounds")
     return np.clip(x0, low, high)
 
 
@@ -418,7 +418,7 @@ def inverse_kinematic_optimization(chain, target_frame, starting_nodes_angles, r
         optimize_total_jacobian = optimize_jacobian
 
     # Compute bounds
-    real_bounds = [link.bounds for link in chain.links]
+    real_bounds = [joint.bounds for joint in chain.joints]
     # real_bounds = real_bounds[chain.first_active_joint:]
     real_bounds = chain.active_from_full(real_bounds)
 
@@ -445,9 +445,9 @@ def inverse_kinematic_optimization(chain, target_frame, starting_nodes_angles, r
     elif optimizer == "least_squares":
         # We need to unzip the bounds
         real_bounds = np.moveaxis(real_bounds, -1, 0)
-        # The exact jacobian, from the precomputed derivatives of the links, rather than finite differences
-        # (which remain for the links that are not a Joint)
-        if chain._only_joints():
+        # The exact jacobian, from the precomputed derivatives of the joints, rather than finite differences
+        # (which remain for the custom joints, subclasses of BaseJoint that are not a Joint)
+        if chain._all_precomputed():
             optimizer_options.setdefault("jac", optimize_total_jacobian)
         res = scipy.optimize.least_squares(optimize_total, x0, bounds=real_bounds, **optimizer_options)
 

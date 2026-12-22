@@ -51,7 +51,7 @@ def rotation_matrix_to_rpy(R):
 
     Uses the convention: R = Rz(yaw) * Ry(pitch) * Rx(roll), the inverse of :func:`ikpy.utils.geometry.rpy_matrix`.
 
-    The MJCF parser no longer needs this conversion: links keep the rotation matrix of their frame.
+    The MJCF parser no longer needs this conversion: joints keep the rotation matrix of their frame.
 
     Parameters
     ----------
@@ -373,9 +373,9 @@ def rotation_matrix_to_quat(R):
 
 def ball_joint_angles_to_quat(angles):
     """
-    Convert the angles of the three links of a MJCF ball joint to the joint's quaternion.
+    Convert the angles of the three joints of the chain made from a MJCF ball joint to the joint's quaternion.
 
-    The MJCF parser expands a ball joint into three revolute links ``<joint>_x``, ``<joint>_y`` and ``<joint>_z``,
+    The MJCF parser expands a ball joint into three revolute joints ``<joint>_x``, ``<joint>_y`` and ``<joint>_z``,
     whose rotation is ``Rx(angle_x) @ Ry(angle_y) @ Rz(angle_z)``. This gives the quaternion of this rotation, as
     MuJoCo stores it in ``qpos``.
 
@@ -394,7 +394,7 @@ def ball_joint_angles_to_quat(angles):
 
 def quat_to_ball_joint_angles(quat):
     """
-    Convert the quaternion of a MJCF ball joint to the angles of its three links.
+    Convert the quaternion of a MJCF ball joint to the angles of the three joints of the chain made from it.
 
     This is the inverse of :func:`ball_joint_angles_to_quat`, e.g. to start the inverse kinematics from the ``qpos``
     of a MuJoCo model. ``angle_y`` is in [-pi/2, pi/2]; at +-pi/2 (gimbal lock), ``angle_z`` is set to 0.

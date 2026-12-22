@@ -6,17 +6,17 @@ import pytest
 
 import ikpy
 from ikpy.chain import Chain
-from ikpy.link import OriginLink, URDFLink
+from ikpy.joint import Joint
 
 
 @pytest.fixture
 def arm():
     """A planar 2R arm of reach 1.8"""
     return Chain([
-        OriginLink(),
-        URDFLink("shoulder", [0, 0, 0], rotation=[0, 0, 1], bounds=(-3, 3)),
-        URDFLink("elbow", [1, 0, 0], rotation=[0, 0, 1], bounds=(-3, 3)),
-        URDFLink("tip", [0.8, 0, 0], joint_type="fixed"),
+        Joint.origin(),
+        Joint("shoulder", [0, 0, 0], rotation=[0, 0, 1], bounds=(-3, 3)),
+        Joint("elbow", [1, 0, 0], rotation=[0, 0, 1], bounds=(-3, 3)),
+        Joint("tip", [0.8, 0, 0], joint_type="fixed"),
     ])
 
 

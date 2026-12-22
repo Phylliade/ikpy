@@ -11,7 +11,7 @@ def test_ergo(resources_path, interactive):
     target = [0.1, -0.2, 0.1]
     frame_target = np.eye(4)
     frame_target[:3, 3] = target
-    joints = [0] * len(a.links)
+    joints = [0] * len(a.joints)
     ik = a.inverse_kinematics_frame(frame_target, initial_position=joints)
 
     fig, ax = plot.init_3d_figure()

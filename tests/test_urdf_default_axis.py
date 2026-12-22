@@ -39,7 +39,7 @@ def _single_link(tmp_path, content):
 
 def test_revolute_without_axis_element_defaults_to_x(tmp_path):
     """A revolute joint with no <axis> element uses the URDF default (1, 0, 0)
-    instead of failing in URDFLink validation"""
+    instead of failing in Joint validation"""
     link = _single_link(tmp_path, _urdf("revolute", ""))
     assert link.joint_type == "revolute"
     np.testing.assert_almost_equal(link.rotation, [1, 0, 0])
@@ -86,7 +86,7 @@ def test_fk_matches_explicit_x_axis(tmp_path):
             **SELECTION,
             tip_offset=[0.5, 0, 0])
 
-        joints = [0] * len(implicit.links)
+        joints = [0] * len(implicit.joints)
         joints[1] = 0.6
         np.testing.assert_almost_equal(
             implicit.forward_kinematics(joints),

@@ -70,7 +70,7 @@ trajectory, frame_time = BVH.get_bvh_motion("walk.bvh", base="Hips", tip="LeftHa
 hand_frames = [chain.forward_kinematics(joints) for joints in trajectory]
 ```
 
-Each channel of a joint becomes one link (`Hips_Zrotation`, `Hips_Xrotation`...), so the chain follows the exact rotation order of the file. BVH files do not specify their unit: use `scale` to convert them to meters. `ikpy.bvh.BVH.get_joint_names` lists the joints of a file.
+Each channel of a BVH joint becomes one joint of the chain (`Hips_Zrotation`, `Hips_Xrotation`...), so the chain follows the exact rotation order of the file. BVH files do not specify their unit: use `scale` to convert them to meters. `ikpy.bvh.BVH.get_joint_names` lists the joints of a file.
 
 ## A better solution: multi-start
 
@@ -80,26 +80,26 @@ The optimizer is local: it converges to the solution closest to its starting poi
 joints = chain.inverse_kinematics(target_position, target_orientation, orientation_mode="all", initial_position=20)
 ```
 
-`initial_position` stays a single configuration in the usual case. An int draws that many starting points anywhere in the joint limits. A dict combines given points and drawn ones: `{"points": [current_joints, home_joints], "n": 8, "seed": 0}` starts from the two given configurations and 8 drawn points (`n` defaults to 0, so a dict with only `points` uses just those). A list of configurations, of shape `(n_starts, n_links)`, gives the starting points themselves.
+`initial_position` stays a single configuration in the usual case. An int draws that many starting points anywhere in the joint limits. A dict combines given points and drawn ones: `{"points": [current_joints, home_joints], "n": 8, "seed": 0}` starts from the two given configurations and 8 drawn points (`n` defaults to 0, so a dict with only `points` uses just those). A list of configurations, of shape `(n_starts, n_joints)`, gives the starting points themselves.
 
-## Active and held links
+## Active and held joints
 
-The `active_links_mask` of a chain tells, for each link, whether the inverse kinematics moves it (`True`) or holds it at a value (a number). A configuration given as `initial_position` mirrors it: a starting value for each active link, `False` for each held link, which takes the value of the mask:
+The `active_joints_mask` of a chain tells, for each joint, whether the inverse kinematics moves it (`True`) or holds it at a value (a number). A configuration given as `initial_position` mirrors it: a starting value for each active joint, `False` for each held joint, which takes the value of the mask:
 
 ```python
-chain = Chain.from_urdf_file("robot.urdf", active_links_mask=[0, 0.3, True, True, True, 0])
+chain = Chain.from_urdf_file("robot.urdf", active_joints_mask=[0, 0.3, True, True, True, 0])
 joints = chain.inverse_kinematics(target_position, initial_position=[False, False, 0.1, 0.5, -0.2, False])
 ```
 
-A number given for a held link is replaced by the value of the mask, with a warning. `False` in the `active_links_mask`, an inactive link reading its value from the starting point, is deprecated.
+A number given for a held joint is replaced by the value of the mask, with a warning. `False` in the `active_joints_mask`, an inactive joint reading its value from the starting point, is deprecated.
 
-Without an `active_links_mask`, every link is active except the fixed ones, held at 0. An active prismatic link must have bounds: one without, such as the position channels of a BVH skeleton, is held at 0 by default, and is an error if set to `True`. `chain.links_mask` gives the mask of a chain, to edit and give back:
+Without an `active_joints_mask`, every joint is active except the fixed ones, held at 0. An active prismatic joint must have bounds: one without, such as the position channels of a BVH skeleton, is held at 0 by default, and is an error if set to `True`. `chain.joints_mask` gives the mask of a chain, to edit and give back:
 
 ```python
 chain = Chain.from_bvh_file("capture.bvh", base="Hips", tip="LeftHand")
-mask = chain.links_mask  # the position of the hips is held
-mask[4] = 0              # hold one more link
-chain = Chain.from_bvh_file("capture.bvh", base="Hips", tip="LeftHand", active_links_mask=mask)
+mask = chain.joints_mask  # the position of the hips is held
+mask[4] = 0               # hold one more joint
+chain = Chain.from_bvh_file("capture.bvh", base="Hips", tip="LeftHand", active_joints_mask=mask)
 ```
 
 To get every distinct solution of a target rather than the best one (elbow up and elbow down, wrist flipped...), `chain._inverse_kinematics_solutions_frame(frame, initial_position=20, max_error=1e-3)` returns them sorted by error; it is kept out of the main API but documented for that use.
@@ -198,7 +198,7 @@ Everything else goes through `optimizer_kwargs`, forwarded as-is to the SciPy op
 chain.inverse_kinematics(target_position=target, optimizer_kwargs={"loss": "soft_l1"})
 ```
 
-The bounds are derived from the limits of the links, so they cannot be set there, and neither can an
+The bounds are derived from the limits of the joints, so they cannot be set there, and neither can an
 option that `optimizer_budget` or `tol` is already setting.
 
 Since IKPy 5.0, the JAX backend solves with a Levenberg-Marquardt solver compiled in JAX, several times
@@ -242,9 +242,11 @@ chain = Chain.from_mjcf_file("ur5e.xml", base="base", tip="wrist_3_link")
 chain = Chain.from_bvh_file("walk.bvh", base="Hips", tip="LeftHand")
 ```
 
-`base` defaults to the root of the file and `tip` to the only leaf below `base`; when the tree branches, the error lists the leaves to choose from. In a URDF, `base` and `tip` can name a link or a joint; when a link and a joint share a name, the name means the link, and `{"name": "left_hand", "type": "joint"}` says otherwise. `tip_offset` adds a fixed translation at the end of the chain, in the frame of its last link, typically the tool center point.
+`base` defaults to the root of the file and `tip` to the only leaf below `base`; when the tree branches, the error lists the leaves to choose from. In a URDF, `base` and `tip` can name a link or a joint; when a link and a joint share a name, the name means the link, and `{"name": "left_hand", "type": "joint"}` says otherwise. `tip_offset` adds a fixed translation at the end of the chain, in the frame of its last joint, typically the tool center point.
 
 The former `base_elements`, `base_element_type` and `last_link_vector` arguments were removed in IKPy 5.0: see [Migrating to IKPy 5.0](https://phylliade.github.io/ikpy/user_guide/migrating_to_5.html).
+
+Since IKPy 5.0, the elements of a chain are called joints rather than links: `ikpy.joint.Joint` (formerly `URDFLink`), `Joint.from_dh` (`DHLink`), `Joint.origin()` (`OriginLink`), `chain.joints` and `active_joints_mask` (`chain.links` and `active_links_mask`). The former names still work, with a deprecation warning, until IKPy 6.0: see [Renamed: link becomes joint](https://phylliade.github.io/ikpy/user_guide/migrating_to_5.html#renamed-link-becomes-joint).
 
 ## MuJoCo (MJCF) Support
 
@@ -258,13 +260,13 @@ chain = Chain.from_mjcf_file("ur5e.xml", base="base", tip="wrist_3_link")
 
 The parser supports MuJoCo compiler settings, default classes (including `childclass` inheritance), and provides helpers to inspect models (`ikpy.mjcf.get_body_names`, `ikpy.mjcf.get_joint_names`).
 
-Hinge and slide joints become revolute and prismatic links. A `ball` joint becomes three revolute links, `<joint>_x`, `<joint>_y` and `<joint>_z`, which rotate around the axes of the joint frame in that order, each bounded by the joint's `range`. `ikpy.mjcf.utils.ball_joint_angles_to_quat` and `ikpy.mjcf.utils.quat_to_ball_joint_angles` convert their angles to and from the quaternion of the joint in MuJoCo's `qpos`:
+Hinge and slide joints become revolute and prismatic joints. A `ball` joint becomes three revolute joints, `<joint>_x`, `<joint>_y` and `<joint>_z`, which rotate around the axes of the joint frame in that order, each bounded by the joint's `range`. `ikpy.mjcf.utils.ball_joint_angles_to_quat` and `ikpy.mjcf.utils.quat_to_ball_joint_angles` convert their angles to and from the quaternion of the joint in MuJoCo's `qpos`:
 
 ```python
 from ikpy.mjcf import utils as mjcf_utils
 
 angles = chain.inverse_kinematics(target_position)
-i = [link.name for link in chain.links].index("shoulder_x")
+i = [joint.name for joint in chain.joints].index("shoulder_x")
 quat = mjcf_utils.ball_joint_angles_to_quat(angles[i:i + 3])  # (w, x, y, z), as in MuJoCo's qpos
 ```
 
@@ -319,13 +321,13 @@ Starting with IKPy v3.1, only Python 3 is supported.
 For versions before v3.1, the library can work with both versions of Python \(2.7 and 3.x\).
 
 In terms of dependencies, it requires `numpy` and `scipy`. Since IKPy 5.0, it no longer needs `sympy`: the
-kinematics of the links are precomputed with numpy.
+kinematics of the joints are precomputed with numpy.
 
 `matplotlib` is optional: it is used to plot your models \(in 3D\).
 
 ## Contributing
 
-IKPy is designed to be easily customisable: you can describe your robot with your own link representations \(such as DH-Parameters\), see [Chains and links](https://phylliade.github.io/ikpy/user_guide/chain.html#links), and tune the optimizer, see [Inverse kinematics](https://phylliade.github.io/ikpy/user_guide/inverse_kinematics.html).
+IKPy is designed to be easily customisable: you can describe your robot with your own joint representations \(such as DH-Parameters\), see [Chains and joints](https://phylliade.github.io/ikpy/user_guide/chain.html#joints), and tune the optimizer, see [Inverse kinematics](https://phylliade.github.io/ikpy/user_guide/inverse_kinematics.html).
 
 Contributions are welcome: if you have an awesome patented \(but also open-source!\) IK method, don't hesitate to propose adding it to the library!
 

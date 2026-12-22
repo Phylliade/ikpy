@@ -10,8 +10,8 @@ import xml.etree.ElementTree as ET
 import numpy as np
 
 # Ikpy imports
-from ikpy import link as lib_link
 from ikpy import logs, selection
+from ikpy.joint import Joint
 
 
 def _find_parent_link(root, joint_name):
@@ -38,7 +38,8 @@ def get_chain_from_joints(urdf_file, joints):
 
     Returns
     -------
-    list[Link]
+    list[str]
+        The names of the URDF links and joints of the chain, interleaved
     """
     tree = ET.parse(urdf_file)
     root = tree.getroot()
@@ -222,8 +223,8 @@ def _v1_base_and_tip(urdf_file, elements):
     return base, tip
 
 
-def _joint_to_link(joint, symbolic):
-    """Build the IKPy link of a URDF joint, with the conventions of ROS (urdfdom and KDL)"""
+def _urdf_joint(joint, symbolic):
+    """Build the IKPy joint of a URDF joint, with the conventions of ROS (urdfdom and KDL)"""
     name = joint.attrib["name"]
     origin_translation = [0, 0, 0]
     origin_orientation = [0, 0, 0]
@@ -310,7 +311,7 @@ def _joint_to_link(joint, symbolic):
         if "offset" in mimic.attrib:
             mimic_offset = float(mimic.attrib["offset"])
 
-    return lib_link.URDFLink(
+    return Joint(
         name=name,
         bounds=tuple(bounds),
         origin_translation=origin_translation,
@@ -328,7 +329,7 @@ def _joint_to_link(joint, symbolic):
 def get_urdf_parameters(urdf_file, base=None, tip=None, tip_offset=None, symbolic=True):
     """
     Returns translated parameters from the given URDF file.
-    Parse the URDF joints into IKPY links, throw away the URDF links.
+    Parse the URDF joints into IKPy joints, throw away the URDF links.
 
     Parameters
     ----------
@@ -344,23 +345,23 @@ def get_urdf_parameters(urdf_file, base=None, tip=None, tip_offset=None, symboli
         lists them.
     tip_offset: numpy.array
         Optional : a translation added at the end of the chain, in the frame of its last joint, as a fixed
-        link named ``last_joint``
+        joint named ``last_joint``
     symbolic: bool
         Ignored since IKPy 5.0: the kinematics are always precomputed, without sympy
 
     Returns
     -------
-    list[ikpy.link.URDFLink]
+    list[ikpy.joint.Joint]
     """
     root = _parse_urdf(urdf_file)
     joints = _resolve_urdf_chain(root, base, tip)
 
-    parameters = [_joint_to_link(joint, symbolic) for joint in joints]
+    parameters = [_urdf_joint(joint, symbolic) for joint in joints]
 
     # Add the tip offset
     if tip_offset is not None:
-        # The last link doesn't provide a rotation
-        parameters.append(lib_link.URDFLink(
+        # The last joint doesn't provide a rotation
+        parameters.append(Joint(
             origin_translation=tip_offset,
             origin_orientation=[0, 0, 0],
             rotation=None,

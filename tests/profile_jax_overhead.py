@@ -53,17 +53,17 @@ def profile_single_ik():
         base="base",
         tip="left_gripper",
         tip_offset=config["last_link_vector"],
-        active_links_mask=config["active_links_mask"],
+        active_joints_mask=config["active_links_mask"],
         name=config["name"]
     )
 
     print(f"\n{'='*70}")
-    print(f"Profiling Single-Point IK: Baxter ({len(baxter_chain.links)} links, 7 active)")
+    print(f"Profiling Single-Point IK: Baxter ({len(baxter_chain.joints)} links, 7 active)")
     print(f"{'='*70}")
 
     # Target position
     target = [0.6, 0.3, 0.2]
-    initial_position = [0.0] * len(baxter_chain.links)
+    initial_position = [0.0] * len(baxter_chain.joints)
 
     # ============================================
     # Warm-up: Force JAX compilation (AOT)
@@ -170,7 +170,7 @@ def profile_single_ik():
     t_rconv_start = time.perf_counter()
     # #endregion
 
-    jax_result = jnp.zeros(len(baxter_chain.links), dtype=cache._dtype)
+    jax_result = jnp.zeros(len(baxter_chain.joints), dtype=cache._dtype)
     for _ in range(100):
         _ = np.array(jax_result)
 
@@ -264,7 +264,7 @@ def profile_single_ik():
         return fk[:3, 3] - target
 
     x0_np = baxter_chain.active_from_full(initial_position)
-    bounds_np = np.array([link.bounds for link in baxter_chain.links])
+    bounds_np = np.array([link.bounds for link in baxter_chain.joints])
     bounds_np = baxter_chain.active_from_full(bounds_np)
     bounds_np = np.moveaxis(bounds_np, -1, 0)
 
@@ -441,17 +441,17 @@ def profile_simple_chain():
 base="base",
         tip="r_elbow_y",
         tip_offset=[0, 0.18, 0],
-        active_links_mask=[
+        active_joints_mask=[
             False, False, False, False, True, True, True, True, False
         ]
     )
 
     print(f"\n{'='*70}")
-    print(f"Profiling Simple Chain: Poppy Torso ({len(simple_chain.links)} links, 4 active)")
+    print(f"Profiling Simple Chain: Poppy Torso ({len(simple_chain.joints)} links, 4 active)")
     print(f"{'='*70}")
 
     target = [0.1, -0.2, 0.1]
-    initial_position = [0.0] * len(simple_chain.links)
+    initial_position = [0.0] * len(simple_chain.joints)
 
     # Warmup JAX
     t_warmup_start = time.perf_counter()
@@ -516,7 +516,7 @@ base="base",
         return fk[:3, 3] - target
 
     x0_np = simple_chain.active_from_full(initial_position)
-    bounds_np = np.array([link.bounds for link in simple_chain.links])
+    bounds_np = np.array([link.bounds for link in simple_chain.joints])
     bounds_np = simple_chain.active_from_full(bounds_np)
     bounds_np = np.moveaxis(bounds_np, -1, 0)
 
@@ -765,13 +765,13 @@ base="base",
     # H9b: Check if target is reachable - what's the actual workspace?
     print("\n--- H9b: Workspace check ---")
     # Find FK at zero position
-    fk_zero = simple_chain.forward_kinematics([0]*len(simple_chain.links))[:3, 3]
+    fk_zero = simple_chain.forward_kinematics([0]*len(simple_chain.joints))[:3, 3]
     print(f"FK at zero position: {fk_zero}")
     print(f"Target: {target}")
     print(f"Distance to target from zero: {np.linalg.norm(fk_zero - target)*100:.2f} cm")
 
     # Check chain length (approximate reachability)
-    link_lengths = [link.length for link in simple_chain.links]
+    link_lengths = [link.length for link in simple_chain.joints]
     print(f"Link lengths: {link_lengths}")
     print(f"Total chain length: {sum(link_lengths):.3f} m")
 
@@ -794,13 +794,13 @@ def investigate_scipy_iterations():
 base="base",
         tip="r_elbow_y",
         tip_offset=[0, 0.18, 0],
-        active_links_mask=[
+        active_joints_mask=[
             False, False, False, False, True, True, True, True, False
         ]
     )
 
     target = [0.1, -0.2, 0.1]
-    initial_position = [0.0] * len(simple_chain.links)
+    initial_position = [0.0] * len(simple_chain.joints)
 
     # Warmup JAX
     _ = simple_chain.jax_cache
@@ -835,7 +835,7 @@ base="base",
         ))
 
     x0 = simple_chain.active_from_full(initial_position)
-    bounds = np.array([link.bounds for link in simple_chain.links])
+    bounds = np.array([link.bounds for link in simple_chain.joints])
     bounds = simple_chain.active_from_full(bounds)
     bounds = np.moveaxis(bounds, -1, 0)
 
@@ -988,7 +988,7 @@ def test_analytical_jacobian_option():
 base="base",
         tip="r_elbow_y",
         tip_offset=[0, 0.18, 0],
-        active_links_mask=[
+        active_joints_mask=[
             False, False, False, False, True, True, True, True, False
         ]
     )
@@ -1066,11 +1066,11 @@ def test_scipy_options():
         base="base",
         tip="r_elbow_y",
         tip_offset=[0, 0.18, 0],
-        active_links_mask=[False, False, False, False, True, True, True, True, False]
+        active_joints_mask=[False, False, False, False, True, True, True, True, False]
     )
 
     target = [0.1, -0.2, 0.1]
-    initial_position = [0.0] * len(poppy.links)
+    initial_position = [0.0] * len(poppy.joints)
 
     # Warmup JAX
     _ = poppy.jax_cache
@@ -1091,7 +1091,7 @@ def test_scipy_options():
         return np.array(jacobian_fn(jnp.array(x, dtype=cache._dtype), target_frame_jax, initial_jax))
 
     x0 = poppy.active_from_full(initial_position)
-    bounds = np.array([link.bounds for link in poppy.links])
+    bounds = np.array([link.bounds for link in poppy.joints])
     bounds = poppy.active_from_full(bounds)
     bounds = np.moveaxis(bounds, -1, 0)
 
@@ -1183,7 +1183,7 @@ def test_new_scipy_params():
         base="base",
         tip="r_elbow_y",
         tip_offset=[0, 0.18, 0],
-        active_links_mask=[False, False, False, False, True, True, True, True, False]
+        active_joints_mask=[False, False, False, False, True, True, True, True, False]
     )
 
     target = [0.1, -0.2, 0.1]

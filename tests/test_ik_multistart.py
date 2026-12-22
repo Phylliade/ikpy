@@ -4,18 +4,18 @@ import pytest
 # ikpy imports
 from ikpy import chain
 from ikpy import inverse_kinematics as ik
-from ikpy.link import OriginLink, URDFLink
+from ikpy.joint import Joint
 
 
 def planar_2r():
     """A planar two-link arm: every reachable point has an elbow-up and an elbow-down solution"""
     links = [
-        OriginLink(),
-        URDFLink(name="shoulder", origin_translation=[0, 0, 0], origin_orientation=[0, 0, 0], rotation=[0, 0, 1], bounds=(-np.pi, np.pi), use_symbolic_matrix=False),
-        URDFLink(name="elbow", origin_translation=[1, 0, 0], origin_orientation=[0, 0, 0], rotation=[0, 0, 1], bounds=(-np.pi, np.pi), use_symbolic_matrix=False),
-        URDFLink(name="tip", origin_translation=[0.8, 0, 0], origin_orientation=[0, 0, 0], use_symbolic_matrix=False, joint_type="fixed"),
+        Joint.origin(),
+        Joint(name="shoulder", origin_translation=[0, 0, 0], origin_orientation=[0, 0, 0], rotation=[0, 0, 1], bounds=(-np.pi, np.pi), use_symbolic_matrix=False),
+        Joint(name="elbow", origin_translation=[1, 0, 0], origin_orientation=[0, 0, 0], rotation=[0, 0, 1], bounds=(-np.pi, np.pi), use_symbolic_matrix=False),
+        Joint(name="tip", origin_translation=[0.8, 0, 0], origin_orientation=[0, 0, 0], use_symbolic_matrix=False, joint_type="fixed"),
     ]
-    return chain.Chain(links, active_links_mask=[False, True, True, False])
+    return chain.Chain(links, active_joints_mask=[False, True, True, False])
 
 
 def test_sample_initial_positions():
@@ -49,10 +49,10 @@ def test_sample_initial_positions_around_a_configuration():
 
 def test_sample_initial_positions_without_bounds(resources_path):
     my_chain = chain.Chain.from_urdf_file(resources_path + "/poppy_ergo.URDF")
-    assert any(not np.isfinite(link.bounds[0]) for link in my_chain.links)
+    assert any(not np.isfinite(link.bounds[0]) for link in my_chain.joints)
     starts = my_chain.sample_initial_positions(20, seed=3)
     assert np.all(np.abs(starts) <= np.pi + 1e-12)
-    around = np.full(len(my_chain.links), 2.0)
+    around = np.full(len(my_chain.joints), 2.0)
     starts = my_chain.sample_initial_positions(20, seed=3, around=around)
     assert np.all(np.abs(starts - around) <= np.pi + 1e-12)
 
@@ -144,11 +144,11 @@ def test_multistart_near_a_bad_configuration(resources_path):
     """Full-frame IK on a 6-DOF arm, from a deliberately bad initial position: starts drawn around it reach the
     frame when the single start does not"""
     my_chain = chain.Chain.from_urdf_file(resources_path + "/poppy_ergo.URDF")
-    joints = [0, 0.8, -0.6, 0.9, 0.5, -0.7, 0.2, 0][:len(my_chain.links)]
-    joints = joints + [0] * (len(my_chain.links) - len(joints))
+    joints = [0, 0.8, -0.6, 0.9, 0.5, -0.7, 0.2, 0][:len(my_chain.joints)]
+    joints = joints + [0] * (len(my_chain.joints) - len(joints))
     target = my_chain.forward_kinematics(joints)
-    bad_initial = [0, -0.8, 0.6, -0.9, -0.5, 0.7, -0.2, 0][:len(my_chain.links)]
-    bad_initial = bad_initial + [0] * (len(my_chain.links) - len(bad_initial))
+    bad_initial = [0, -0.8, 0.6, -0.9, -0.5, 0.7, -0.2, 0][:len(my_chain.joints)]
+    bad_initial = bad_initial + [0] * (len(my_chain.joints) - len(bad_initial))
 
     single = my_chain.inverse_kinematics_frame(target, initial_position=bad_initial, orientation_mode="all")
     multi = my_chain.inverse_kinematics_frame(target, initial_position={"points": [bad_initial], "n": 7, "seed": 0, "around": bad_initial, "radius": 2.0}, orientation_mode="all")

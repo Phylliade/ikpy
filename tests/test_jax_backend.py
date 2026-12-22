@@ -22,7 +22,7 @@ def simple_chain():
         base="base",
         tip="r_elbow_y",
         tip_offset=[0, 0.18, 0],
-        active_links_mask=[
+        active_joints_mask=[
             False, False, False, False, True, True, True, True, False
         ]
     )
@@ -33,7 +33,7 @@ class TestForwardKinematics:
 
     def test_fk_matches_numpy(self, simple_chain):
         """Test that JAX FK results match NumPy results"""
-        joints = [0.0] * len(simple_chain.links)
+        joints = [0.0] * len(simple_chain.joints)
 
         fk_numpy = simple_chain.forward_kinematics(joints, backend="numpy")
         fk_jax = simple_chain.forward_kinematics(joints, backend="jax")
@@ -42,7 +42,7 @@ class TestForwardKinematics:
 
     def test_fk_with_nonzero_joints(self, simple_chain):
         """Test FK with non-zero joint values"""
-        joints = [0.0] * len(simple_chain.links)
+        joints = [0.0] * len(simple_chain.joints)
         joints[4] = 0.5
         joints[5] = -0.3
         joints[6] = 0.8
@@ -54,7 +54,7 @@ class TestForwardKinematics:
 
     def test_fk_full_kinematics(self, simple_chain):
         """Test full kinematics mode"""
-        joints = [0.0] * len(simple_chain.links)
+        joints = [0.0] * len(simple_chain.joints)
 
         fk_full_numpy = simple_chain.forward_kinematics(joints, full_kinematics=True, backend="numpy")
         fk_full_jax = simple_chain.forward_kinematics(joints, full_kinematics=True, backend="jax")
@@ -172,7 +172,7 @@ class TestAOTCompilation:
             base="base",
             tip="r_elbow_y",
             tip_offset=[0, 0.18, 0],
-            active_links_mask=[
+            active_joints_mask=[
                 False, False, False, False, True, True, True, True, False
             ],
             jax_precompile=False
@@ -189,7 +189,7 @@ class TestAOTCompilation:
         assert cache._fk_full_jit is not None
 
         # FK should still work (using JIT fallback)
-        joints = [0.0] * len(lazy_chain.links)
+        joints = [0.0] * len(lazy_chain.joints)
         fk_result = lazy_chain.forward_kinematics(joints, backend="jax")
         assert fk_result.shape == (4, 4)
 
@@ -212,7 +212,7 @@ class TestAOTCompilation:
                 orientation_mode=orient_mode,
                 backend="jax"
             )
-            assert result.shape == (len(simple_chain.links),), f"Failed for orientation_mode={orient_mode}"
+            assert result.shape == (len(simple_chain.joints),), f"Failed for orientation_mode={orient_mode}"
 
 
 class TestPerformance:
@@ -222,7 +222,7 @@ class TestPerformance:
         """Compare FK speed between NumPy and JAX"""
         import time
 
-        joints = [0.0] * len(simple_chain.links)
+        joints = [0.0] * len(simple_chain.joints)
         joints[4] = 0.5
         joints[5] = -0.3
 
@@ -276,7 +276,7 @@ class TestTrajectoryTracking:
             base="base",
             tip="left_gripper",
             tip_offset=config["last_link_vector"],
-            active_links_mask=config["active_links_mask"],
+            active_joints_mask=config["active_links_mask"],
             name=config["name"]
         )
 
@@ -321,7 +321,7 @@ class TestTrajectoryTracking:
         trajectory = self.generate_figure8_trajectory(center, radius, n_points)
 
         print(f"\n{'='*70}")
-        print(f"Trajectory Tracking Benchmark: Baxter ({len(baxter_chain.links)} links, 7 active joints)")
+        print(f"Trajectory Tracking Benchmark: Baxter ({len(baxter_chain.joints)} links, 7 active joints)")
         print(f"Trajectory: Figure-8 with {n_points} waypoints")
         print(f"{'='*70}")
 
@@ -493,14 +493,14 @@ class TestPortableOptimizerArguments:
             self._solve(simple_chain, optimizer="scalar")
 
 
-class TestDHLinks:
+class TestDHJoints:
     """DH links used to be dispatched to a joint type without a branch, and were evaluated as fixed links (#183)"""
 
     @pytest.fixture(params=["classic", "modified"])
     def dh_chain(self, request):
         from math import pi
 
-        from ikpy.link import DHLink, OriginLink
+        from ikpy.joint import Joint
         convention = request.param
         # UR10 table (d, a, alpha, theta); the same numbers describe another valid arm in the modified convention
         table = [
@@ -511,19 +511,19 @@ class TestDHLinks:
             (0.1147, 0.0, -pi / 2, 0.0),
             (0.0922, 0.0, 0.0, 0.0),
         ]
-        links = [DHLink(name=f"joint_{i}", d=d, a=a, alpha=alpha, theta=theta, bounds=(-2 * pi, 2 * pi), convention=convention, length=abs(a))
+        links = [Joint.from_dh(name=f"joint_{i}", d=d, a=a, alpha=alpha, theta=theta, bounds=(-2 * pi, 2 * pi), convention=convention, length=abs(a))
                  for i, (d, a, alpha, theta) in enumerate(table)]
-        return chain.Chain([OriginLink()] + links, active_links_mask=[False] + [True] * 5 + [False], name="ur10_" + convention)
+        return chain.Chain([Joint.origin()] + links, active_joints_mask=[False] + [True] * 5 + [False], name="ur10_" + convention)
 
     def test_fk_matches_numpy(self, dh_chain):
         rng = np.random.default_rng(42)
         for _ in range(5):
-            joints = rng.uniform(-np.pi, np.pi, len(dh_chain.links))
+            joints = rng.uniform(-np.pi, np.pi, len(dh_chain.joints))
             fk_numpy = dh_chain.forward_kinematics(joints, backend="numpy")
             fk_jax = dh_chain.forward_kinematics(joints, backend="jax")
             np.testing.assert_allclose(fk_jax, fk_numpy, rtol=1e-6, atol=1e-6)
             # A DH link is not a fixed link: the frame depends on the joint values
-            assert not np.allclose(fk_numpy[:3, 3], dh_chain.forward_kinematics([0] * len(dh_chain.links))[:3, 3], atol=1e-3)
+            assert not np.allclose(fk_numpy[:3, 3], dh_chain.forward_kinematics([0] * len(dh_chain.joints))[:3, 3], atol=1e-3)
 
     def test_full_kinematics_matches_numpy(self, dh_chain):
         joints = [0, 0.3, -1.2, 0.7, 0.4, -0.5, 0]
@@ -609,14 +609,14 @@ class TestLMSolver:
 
     def _targets(self, panda, n, seed=0):
         rng = np.random.default_rng(seed)
-        active = np.flatnonzero(panda.active_links_mask)
-        lower = np.array([panda.links[i].bounds[0] for i in active])
-        upper = np.array([panda.links[i].bounds[1] for i in active])
+        active = np.flatnonzero(panda.active_joints_mask)
+        lower = np.array([panda.joints[i].bounds[0] for i in active])
+        upper = np.array([panda.joints[i].bounds[1] for i in active])
         solutions = rng.uniform(lower, upper, size=(n, len(active)))
         starts = np.clip(solutions + rng.normal(scale=0.3, size=solutions.shape), lower + 1e-3, upper - 1e-3)
 
         def as_full(x):
-            q = np.zeros(len(panda.links))
+            q = np.zeros(len(panda.joints))
             q[active] = x
             return q
         return [panda.forward_kinematics(as_full(x)) for x in solutions], [as_full(x) for x in starts]
@@ -635,7 +635,7 @@ class TestLMSolver:
         target = np.eye(4)
         target[:3, 3] = [2.0, 0, 0.5]  # out of reach: the solver pushes the joints against their limits
         solution = panda.inverse_kinematics_frame(target, backend="jax")
-        for value, link in zip(solution, panda.links):
+        for value, link in zip(solution, panda.joints):
             assert link.bounds[0] - 1e-12 <= value <= link.bounds[1] + 1e-12
 
     def test_matches_numpy_solution(self, panda):
@@ -658,7 +658,7 @@ class TestLMSolver:
         free = panda.inverse_kinematics_frame(targets[0], initial_position=starts[0], backend="jax")
         weighted = panda.inverse_kinematics_frame(targets[0], initial_position=starts[0], backend="jax", joint_motion_weight=1e-3)
         np.testing.assert_allclose(panda.forward_kinematics(weighted)[:3, 3], targets[0][:3, 3], atol=1e-5)
-        active = panda.active_links_mask
+        active = panda.active_joints_mask
         assert np.linalg.norm((weighted - starts[0])[active]) <= np.linalg.norm((free - starts[0])[active]) + 1e-9
 
     def test_multi_start_is_solved_at_once(self, panda):

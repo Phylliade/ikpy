@@ -17,7 +17,7 @@ def test_chain():
         base="base",
         tip="r_elbow_y",
         tip_offset=[0, 0.18, 0],
-        active_links_mask=[
+        active_joints_mask=[
             False, False, False, False, True, True, True, True, True
         ])
     torso_left_arm = chain.Chain.from_urdf_file(
@@ -25,15 +25,15 @@ def test_chain():
         base="base",
         tip="l_elbow_y",
         tip_offset=[0, 0.18, 0],
-        active_links_mask=[
+        active_joints_mask=[
             False, False, False, False, True, True, True, True, True
         ])
 
     # Plot right arm
-    joints = [0] * len(torso_right_arm.links)
+    joints = [0] * len(torso_right_arm.joints)
     torso_left_arm.plot(joints, ax)
     # Plot left arm
-    joints = [0] * len(torso_left_arm.links)
+    joints = [0] * len(torso_left_arm.joints)
     torso_right_arm.plot(joints, ax)
     plt.savefig("out/torso.png")
 
@@ -43,7 +43,7 @@ def test_ik(torso_right_arm):
 
     # Objectives
     target = [0.1, -0.2, 0.1]
-    joints = [0] * len(torso_right_arm.links)
+    joints = [0] * len(torso_right_arm.joints)
     joints[-4] = 0
     frame_target = np.eye(4)
     frame_target[:3, 3] = target
@@ -62,8 +62,8 @@ def test_ik_optimization(torso_right_arm):
     # Objectives
     target = [0.1, -0.2, 0.1]
     # The torso is held at 1, the arm starts at 1 too, but for its second joint
-    torso_right_arm = chain.Chain(torso_right_arm.links, active_links_mask=[1, 1, 1, 1, True, True, True, True, True])
-    joints = [False] * 4 + [1] * (len(torso_right_arm.links) - 4)
+    torso_right_arm = chain.Chain(torso_right_arm.joints, active_joints_mask=[1, 1, 1, 1, True, True, True, True, True])
+    joints = [False] * 4 + [1] * (len(torso_right_arm.joints) - 4)
     joints[-4] = 0
     frame_target = np.eye(4)
     frame_target[:3, 3] = target
@@ -88,7 +88,7 @@ def test_chain_serialization(torso_right_arm, tmp_path):
     torso_right_arm._urdf_metadata["urdf_file"] = str(tmp_path / "poppy_torso.URDF")
     chain_json_path = torso_right_arm.to_json_file(force=True)
     loaded = chain.Chain.from_json_file(chain_json_path)
-    assert [link.name for link in loaded.links] == [link.name for link in torso_right_arm.links]
+    assert [link.name for link in loaded.joints] == [link.name for link in torso_right_arm.joints]
 
 
 def _target_error(chain, ik, target):
@@ -99,7 +99,7 @@ def _target_error(chain, ik, target):
 def _converged_and_starved(chain, budget_kwargs, **kwargs):
     """Solve the same target twice: once to convergence, once on a starvation budget"""
     target = [0.1, -0.2, 0.1]
-    joints = [1] * len(chain.links)
+    joints = [1] * len(chain.joints)
     joints[-4] = 0
     frame_target = np.eye(4)
     frame_target[:3, 3] = target

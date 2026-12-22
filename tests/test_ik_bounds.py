@@ -18,7 +18,7 @@ def test_strictly_inside_bounds():
 
 def test_outside_initial_position_is_clipped_with_a_warning():
     bounds = np.array([[0, 3], [-1.25, 1.25]])
-    with pytest.warns(UserWarning, match="outside the bounds of the links \\[0, 1\\]"):
+    with pytest.warns(UserWarning, match="outside the bounds of the joints \\[0, 1\\]"):
         x0 = ik.strictly_inside_bounds([-2, 7], bounds)
     np.testing.assert_allclose(x0, [1e-3, 1.25 - 1e-3])
 
@@ -31,7 +31,7 @@ def test_ik_from_the_default_position_with_a_joint_on_its_lower_bound(optimizer)
     for target in ([1, 1.5, 1.5], [0.5, 0.5, 1.1], [2.5, 0.2, 0.9]):
         joints = my_chain.inverse_kinematics(target, optimizer=optimizer)
         np.testing.assert_allclose(my_chain.forward_kinematics(joints)[:3, 3], target, atol=1e-4)
-        lower, upper = np.array([link.bounds for link in my_chain.links]).T
+        lower, upper = np.array([link.bounds for link in my_chain.joints]).T
         assert np.all(joints >= lower) and np.all(joints <= upper)
 
 

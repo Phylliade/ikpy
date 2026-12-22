@@ -25,7 +25,7 @@ position:
 
    joints = baxter_left_arm_chain.inverse_kinematics(target_position=[0.1, 0.5, -0.1])
 
-The result has one value per link, the inactive ones included. To reach a frame:
+The result has one value per joint, the inactive ones included. To reach a frame:
 
 .. code-block:: python
 
@@ -38,10 +38,10 @@ How it works
 ------------
 
 IKPy solves the inverse kinematics as an optimization problem: it minimizes the distance between the frame
-of the tip and the target, within the bounds of the active links, with SciPy. The default optimizer is
+of the tip and the target, within the bounds of the active joints, with SciPy. The default optimizer is
 `scipy.optimize.least_squares <https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.least_squares.html>`__; ``optimizer="scalar"`` uses `scipy.optimize.minimize <https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.minimize.html>`__ instead
 (the default before IKPy 3.3). The least squares optimizer gets the exact Jacobian of the residual,
-computed from the precomputed transformations of the links (see :ref:`ug-links`), rather than an estimate by
+computed from the precomputed transformations of the joints (see :ref:`ug-joints`), rather than an estimate by
 finite differences.
 
 The residual minimized by the solver is available as :func:`ikpy.inverse_kinematics.target_error`, to check
@@ -102,7 +102,7 @@ Everything else goes through ``optimizer_kwargs``, forwarded as-is to the SciPy 
 
    chain.inverse_kinematics(target_position=target, optimizer_kwargs={"loss": "soft_l1"})
 
-The bounds are derived from the limits of the links, so they cannot be set there, and neither can an option
+The bounds are derived from the limits of the joints, so they cannot be set there, and neither can an option
 that ``optimizer_budget`` or ``tol`` already sets.
 
 ``joint_motion_weight`` makes moving the joints away from the starting point cost, against the error on the
@@ -125,15 +125,15 @@ Starting points and multi-start
 -------------------------------
 
 The optimizer is local: it converges to the solution closest to its starting point, ``initial_position``
-(by default 0 for every active link, the value of the mask for every held link). In the usual case, give the
+(by default 0 for every active joint, the value of the mask for every held joint). In the usual case, give the
 current configuration of the robot:
 
 .. code-block:: python
 
    joints = chain.inverse_kinematics(target_position, initial_position=current_joints)
 
-A configuration given as ``initial_position`` mirrors the ``active_links_mask``: a number for each active
-link, ``False`` for each held link (see :ref:`ug-active-links-mask`).
+A configuration given as ``initial_position`` mirrors the ``active_joints_mask``: a number for each active
+joint, ``False`` for each held joint (see :ref:`ug-active-joints-mask`).
 
 When a single start lands in a poor local minimum, give several starting points: the best solution is
 returned.
@@ -149,11 +149,11 @@ returned.
    # 10 drawn points, reproducible
    chain.inverse_kinematics(target, initial_position={"n": 10, "seed": 0})
 
-   # The starting points themselves, a list of configurations of shape (n_starts, n_links)
+   # The starting points themselves, a list of configurations of shape (n_starts, n_joints)
    chain.inverse_kinematics(target, initial_position=[home_joints, current_joints])
 
-Starting points are drawn uniformly within the bounds of the active links, and within a full turn for a
-revolute link without bounds.
+Starting points are drawn uniformly within the bounds of the active joints, and within a full turn for a
+revolute joint without bounds.
 
 To get every distinct solution of a target rather than the best one (elbow up and elbow down, wrist
 flipped...), ``chain._inverse_kinematics_solutions_frame(frame, initial_position=20, max_error=1e-3)``

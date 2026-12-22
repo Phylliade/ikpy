@@ -14,8 +14,8 @@ import xml.etree.ElementTree as ET
 import numpy as np
 
 # Ikpy imports
-from ikpy import link as lib_link
 from ikpy import logs, selection
+from ikpy.joint import Joint
 from ikpy.utils import geometry
 
 from . import utils as mjcf_utils
@@ -237,11 +237,11 @@ def _parse_joint(joint_elem, compiler_settings, default_settings):
 BALL_JOINT_AXES = (("x", [1.0, 0.0, 0.0]), ("y", [0.0, 1.0, 0.0]), ("z", [0.0, 0.0, 1.0]))
 
 
-def _ball_joint_links(joint_info, origin_translation, origin_rotation, post_transform=None):
+def _ball_joint_axes(joint_info, origin_translation, origin_rotation, post_transform=None):
     """
-    Expand a ball joint into three revolute links, around the X, Y and Z axes of the joint frame, in that order.
+    Expand a ball joint into three revolute joints of the chain, around the X, Y and Z axes of the joint frame, in that order.
 
-    The rotation of the ball joint is ``Rx(angle_x) @ Ry(angle_y) @ Rz(angle_z)``: the links are named
+    The rotation of the ball joint is ``Rx(angle_x) @ Ry(angle_y) @ Rz(angle_z)``: the three joints are named
     ``<joint>_x``, ``<joint>_y`` and ``<joint>_z``, and :func:`ikpy.mjcf.utils.ball_joint_angles_to_quat` and
     :func:`ikpy.mjcf.utils.quat_to_ball_joint_angles` convert their angles from and to MuJoCo's quaternion.
     Like any Euler decomposition, this one is singular when ``angle_y`` is +-90 degrees.
@@ -255,16 +255,16 @@ def _ball_joint_links(joint_info, origin_translation, origin_rotation, post_tran
     joint_info: dict
         The ball joint, parsed by ``_parse_joint``
     origin_translation: list
-        Position of the joint in the frame of the previous link
+        Position of the joint in the frame of the previous joint of the chain
     origin_rotation: numpy.array
-        Rotation matrix of the joint frame in the frame of the previous link
+        Rotation matrix of the joint frame in the frame of the previous joint of the chain
     post_transform: numpy.array
-        The 4x4 transformation from the joint frame back to the body frame, applied after the last link
+        The 4x4 transformation from the joint frame back to the body frame, applied after the last of the three joints
 
     Returns
     -------
     list[dict]
-        The three links, in the format of the chain path
+        The three joints, in the format of the chain path
     """
     max_angle = joint_info["range"][1]
     return [{
@@ -279,9 +279,9 @@ def _ball_joint_links(joint_info, origin_translation, origin_rotation, post_tran
     } for index, (suffix, axis) in enumerate(BALL_JOINT_AXES)]
 
 
-def _body_links(defaults, body_elem, compiler_settings, chain_path):
+def _body_joints(defaults, body_elem, compiler_settings, chain_path):
     """
-    Append the links of a body of the chain: one per joint, or a fixed link when the body has no joint.
+    Append the joints of a body to the chain: one per MJCF joint, or a fixed joint when the body has no joint.
 
     Parameters
     ----------
@@ -308,7 +308,7 @@ def _body_links(defaults, body_elem, compiler_settings, chain_path):
     joints = body_elem.findall("joint")
 
     if len(joints) == 0:
-        # No joint means this body is welded to parent - create a fixed link
+        # No joint means this body is welded to parent - create a fixed joint
         chain_path.append({
             "name": body_name,
             "type": "fixed",
@@ -329,7 +329,7 @@ def _body_links(defaults, body_elem, compiler_settings, chain_path):
             joint_info = _parse_joint(joint_elem, compiler_settings, default_settings)
 
             # MuJoCo moves the body by T(pos) @ J @ T(-pos) for each joint, in order, where pos is the joint anchor
-            # in the body frame: each joint is a link with the origin T(pos) (after the body transform for the first
+            # in the body frame: each joint is a Joint with the origin T(pos) (after the body transform for the first
             # one) and the post transform T(-pos). The frame after each joint is then the body frame, as in MuJoCo
             anchor = np.array(joint_info["pos"], dtype=float)
             if i == 0:
@@ -341,7 +341,7 @@ def _body_links(defaults, body_elem, compiler_settings, chain_path):
             post_transform = geometry.to_transformation_matrix(-anchor, np.eye(3)) if anchor.any() else None
 
             # Map MJCF joint types to IKPy joint types
-            # MuJoCo moves the joint by its value minus ref: put the motion by -ref in the origin of the link
+            # MuJoCo moves the joint by its value minus ref: put the motion by -ref in the origin of the joint
             ref = joint_info["ref"]
             if joint_info["type"] in ["hinge", "revolute"]:
                 ikpy_type = "revolute"
@@ -356,7 +356,7 @@ def _body_links(defaults, body_elem, compiler_settings, chain_path):
                 if ref != 0:
                     origin_translation = (np.array(origin_translation) - ref * origin_rotation @ translation_axis).tolist()
             elif joint_info["type"] == "ball":
-                chain_path.extend(_ball_joint_links(joint_info, origin_translation, origin_rotation, post_transform))
+                chain_path.extend(_ball_joint_axes(joint_info, origin_translation, origin_rotation, post_transform))
                 continue
             elif joint_info["type"] == "free":
                 warnings.warn(f"Free joint '{joint_info['name']}' not supported, treating as fixed")
@@ -420,7 +420,7 @@ def _resolve_mjcf_path(worldbody, base, tip):
 def get_mjcf_parameters(mjcf_file, base=None, tip=None, tip_offset=None, symbolic=True):
     """
     Returns translated parameters from the given MJCF file.
-    Parse the MJCF bodies and joints into IKPY links.
+    Parse the MJCF bodies and joints into IKPy joints.
 
     Parameters
     ----------
@@ -440,14 +440,14 @@ def get_mjcf_parameters(mjcf_file, base=None, tip=None, tip_offset=None, symboli
 
     Returns
     -------
-    list[ikpy.link.Joint]
-        List of links that can be used to create a Chain. The frame after each joint is the frame of its body, as
+    list[ikpy.joint.Joint]
+        List of joints that can be used to create a Chain. The frame after each joint is the frame of its body, as
         the ``xpos`` and ``xmat`` of MuJoCo
 
     Example
     -------
     >>> # Parse UR5e robot
-    >>> links = get_mjcf_parameters("ur5e.xml", base="base", tip="wrist_3_link")
+    >>> joints = get_mjcf_parameters("ur5e.xml", base="base", tip="wrist_3_link")
     """
     tree = ET.parse(mjcf_file)
     root = tree.getroot()
@@ -473,26 +473,26 @@ def get_mjcf_parameters(mjcf_file, base=None, tip=None, tip_offset=None, symboli
     bodies, _, _ = _mjcf_tree(worldbody)
     chain_path = []
     for body_name in path:
-        _body_links(defaults, bodies[body_name], compiler_settings, chain_path)
+        _body_joints(defaults, bodies[body_name], compiler_settings, chain_path)
 
     # Convert chain_path to Joint objects
     parameters = []
-    for link_info in chain_path:
-        parameters.append(lib_link.Joint(
-            name=link_info["name"],
-            bounds=link_info.get("bounds", (-np.inf, np.inf)),
-            origin_translation=link_info["origin_translation"],
-            origin_rotation=link_info["origin_rotation"],
-            rotation=link_info.get("rotation"),
-            translation=link_info.get("translation"),
+    for spec in chain_path:
+        parameters.append(Joint(
+            name=spec["name"],
+            bounds=spec.get("bounds", (-np.inf, np.inf)),
+            origin_translation=spec["origin_translation"],
+            origin_rotation=spec["origin_rotation"],
+            rotation=spec.get("rotation"),
+            translation=spec.get("translation"),
             use_symbolic_matrix=symbolic,
-            joint_type=link_info["type"],
-            post_transform=link_info.get("post_transform"),
+            joint_type=spec["type"],
+            post_transform=spec.get("post_transform"),
         ))
 
     # Add the tip offset if provided
     if tip_offset is not None:
-        parameters.append(lib_link.Joint(
+        parameters.append(Joint(
             origin_translation=tip_offset,
             origin_orientation=[0, 0, 0],
             rotation=None,
