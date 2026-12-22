@@ -16,6 +16,7 @@ only compute sin(q) and cos(q) and a weighted sum, for every joint of a chain at
 """
 
 import itertools
+import math
 import warnings
 
 import numpy as np
@@ -200,7 +201,7 @@ class Joint(BaseJoint):
                  origin_rotation: np.ndarray | None = None,
                  post_transform: np.ndarray | None = None,
                  ):
-        BaseJoint.__init__(self, name=name, bounds=bounds, length=np.linalg.norm(origin_translation))
+        BaseJoint.__init__(self, name=name, bounds=bounds, length=math.hypot(*(float(x) for x in origin_translation)))
         if angle_representation != "rpy":
             raise ValueError(f"Unknown angle representation: {angle_representation}")
         self.use_symbolic_matrix = use_symbolic_matrix

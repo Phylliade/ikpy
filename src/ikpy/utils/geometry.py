@@ -66,8 +66,16 @@ def symbolic_rotation_matrix(phi, theta, symbolic_psi):
 
 
 def rpy_matrix(roll, pitch, yaw):
-    """Return a rotation matrix described by the extrinsic roll, pitch, yaw coordinates"""
-    return np.dot(rz_matrix(yaw), np.dot(ry_matrix(pitch), rx_matrix(roll)))
+    """Return a rotation matrix described by the extrinsic roll, pitch, yaw coordinates: Rz(yaw) Ry(pitch) Rx(roll)"""
+    # The product written out: it is computed for every joint of every chain loaded from a URDF
+    cr, sr = np.cos(roll), np.sin(roll)
+    cp, sp = np.cos(pitch), np.sin(pitch)
+    cy, sy = np.cos(yaw), np.sin(yaw)
+    return np.array([
+        [cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr],
+        [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr],
+        [-sp, cp * sr, cp * cr],
+    ])
 
 
 def _axis_rotation_matrix_formula(x, y, z, c, s):

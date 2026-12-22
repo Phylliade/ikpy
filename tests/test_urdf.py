@@ -108,3 +108,24 @@ def test_prismatic_joints(prismatic_robot_urdf):
     ik = chain1.inverse_kinematics_frame(fk)
 
     np.testing.assert_almost_equal(fk, chain1.forward_kinematics(ik))
+
+
+def test_urdf_tree_of_a_long_chain(tmp_path):
+    """The tree is walked without recursion: a chain longer than the recursion limit of Python is fine"""
+    import sys
+    n = sys.getrecursionlimit() + 1000
+    path = tmp_path / "long.urdf"
+    path.write_text('<robot name="r">' + "".join(f'<link name="l{i}"/>' for i in range(n + 1))
+                    + "".join(f'<joint name="j{i}" type="fixed"><parent link="l{i}"/><child link="l{i + 1}"/></joint>' for i in range(n)) + "</robot>")
+    _, tree = get_urdf_tree(str(path), root_element="l0")
+    depth = 0
+    while tree.children_links:
+        (tree,) = tree.children_links.values()
+        depth += 1
+    assert depth == n
+
+
+def test_chain_from_joints_unknown_joint(poppy_ergo_urdf):
+    import pytest
+    with pytest.raises(ValueError, match="nope"):
+        URDF.get_chain_from_joints(poppy_ergo_urdf, joints=["m1", "nope"])
