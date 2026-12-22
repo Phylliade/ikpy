@@ -129,7 +129,7 @@ def to_transformation_matrix(translation, orientation_matrix):
     return matrix
 
 
-def compute_link_frame_matrix_revolute(origin_translation, origin_orientation, rotation_axis, theta):
+def compute_link_frame_matrix_revolute(origin_translation, origin_rotation, rotation_axis, theta):
     """
     Compute the link frame matrix for a revolute joint.
 
@@ -137,8 +137,8 @@ def compute_link_frame_matrix_revolute(origin_translation, origin_orientation, r
     ----------
     origin_translation: jnp.ndarray
         The translation vector (3,)
-    origin_orientation: jnp.ndarray
-        The orientation as roll, pitch, yaw (3,)
+    origin_rotation: jnp.ndarray
+        The orientation, as a rotation matrix (3, 3)
     rotation_axis: jnp.ndarray
         The rotation axis (3,)
     theta: float
@@ -157,9 +157,7 @@ def compute_link_frame_matrix_revolute(origin_translation, origin_orientation, r
     )
 
     # Orientation matrix
-    orientation = cartesian_to_homogeneous(
-        rpy_matrix(origin_orientation[0], origin_orientation[1], origin_orientation[2])
-    )
+    orientation = cartesian_to_homogeneous(origin_rotation)
     frame_matrix = jnp.dot(frame_matrix, orientation)
 
     # Rotation matrix
@@ -169,7 +167,7 @@ def compute_link_frame_matrix_revolute(origin_translation, origin_orientation, r
     return frame_matrix
 
 
-def compute_link_frame_matrix_prismatic(origin_translation, origin_orientation, translation_axis, mu):
+def compute_link_frame_matrix_prismatic(origin_translation, origin_rotation, translation_axis, mu):
     """
     Compute the link frame matrix for a prismatic joint.
 
@@ -177,8 +175,8 @@ def compute_link_frame_matrix_prismatic(origin_translation, origin_orientation, 
     ----------
     origin_translation: jnp.ndarray
         The translation vector (3,)
-    origin_orientation: jnp.ndarray
-        The orientation as roll, pitch, yaw (3,)
+    origin_rotation: jnp.ndarray
+        The orientation, as a rotation matrix (3, 3)
     translation_axis: jnp.ndarray
         The translation axis (3,)
     mu: float
@@ -197,9 +195,7 @@ def compute_link_frame_matrix_prismatic(origin_translation, origin_orientation, 
     )
 
     # Orientation matrix
-    orientation = cartesian_to_homogeneous(
-        rpy_matrix(origin_orientation[0], origin_orientation[1], origin_orientation[2])
-    )
+    orientation = cartesian_to_homogeneous(origin_rotation)
     frame_matrix = jnp.dot(frame_matrix, orientation)
 
     # Translation
@@ -209,7 +205,7 @@ def compute_link_frame_matrix_prismatic(origin_translation, origin_orientation, 
     return frame_matrix
 
 
-def compute_link_frame_matrix_fixed(origin_translation, origin_orientation):
+def compute_link_frame_matrix_fixed(origin_translation, origin_rotation):
     """
     Compute the link frame matrix for a fixed joint.
 
@@ -217,8 +213,8 @@ def compute_link_frame_matrix_fixed(origin_translation, origin_orientation):
     ----------
     origin_translation: jnp.ndarray
         The translation vector (3,)
-    origin_orientation: jnp.ndarray
-        The orientation as roll, pitch, yaw (3,)
+    origin_rotation: jnp.ndarray
+        The orientation, as a rotation matrix (3, 3)
 
     Returns
     -------
@@ -233,9 +229,7 @@ def compute_link_frame_matrix_fixed(origin_translation, origin_orientation):
     )
 
     # Orientation matrix
-    orientation = cartesian_to_homogeneous(
-        rpy_matrix(origin_orientation[0], origin_orientation[1], origin_orientation[2])
-    )
+    orientation = cartesian_to_homogeneous(origin_rotation)
     frame_matrix = jnp.dot(frame_matrix, orientation)
 
     return frame_matrix

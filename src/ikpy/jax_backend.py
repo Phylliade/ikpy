@@ -35,7 +35,7 @@ def extract_chain_parameters(chain):
 
     # Initialize arrays
     origin_translations = []
-    origin_orientations = []
+    origin_rotations = []
     rotation_axes = []
     translation_axes = []
     joint_types = []  # 0=origin, 1=revolute (and continuous), 2=prismatic, 3=fixed, 4=classic DH, 5=modified DH
@@ -44,7 +44,7 @@ def extract_chain_parameters(chain):
     for link in chain.links:
         if link.__class__.__name__ == "OriginLink":
             origin_translations.append([0.0, 0.0, 0.0])
-            origin_orientations.append([0.0, 0.0, 0.0])
+            origin_rotations.append(np.eye(3).tolist())
             rotation_axes.append([0.0, 0.0, 1.0])
             translation_axes.append([0.0, 0.0, 0.0])
             joint_types.append(0)  # Origin link
@@ -52,7 +52,7 @@ def extract_chain_parameters(chain):
         elif link.__class__.__name__ == "URDFLink":
             dh_params.append([0.0, 0.0, 0.0, 0.0])
             origin_translations.append(link.origin_translation.tolist())
-            origin_orientations.append(link.origin_orientation.tolist())
+            origin_rotations.append(link.origin_rotation.tolist())
 
             if link.has_rotation and link.rotation is not None:
                 rotation_axes.append(link.rotation.tolist())
@@ -73,7 +73,7 @@ def extract_chain_parameters(chain):
         elif link.__class__.__name__ == "DHLink":
             # The frame of a DH link is a function of its four parameters only
             origin_translations.append([0.0, 0.0, 0.0])
-            origin_orientations.append([0.0, 0.0, 0.0])
+            origin_rotations.append(np.eye(3).tolist())
             rotation_axes.append([0.0, 0.0, 1.0])
             translation_axes.append([0.0, 0.0, 0.0])
             dh_params.append([float(link.d), float(link.a), float(link.alpha), float(link.theta)])
@@ -94,7 +94,7 @@ def extract_chain_parameters(chain):
 
     return {
         'origin_translations': jnp.array(origin_translations),
-        'origin_orientations': jnp.array(origin_orientations),
+        'origin_rotations': jnp.array(origin_rotations),
         'rotation_axes': jnp.array(rotation_axes),
         'translation_axes': jnp.array(translation_axes),
         'joint_types': jnp.array(joint_types, dtype=jnp.int32),
@@ -137,7 +137,7 @@ def apply_mimic_relations(joints, chain_params):
     return jax.lax.fori_loop(0, chain_params['dep_indices'].shape[0], body_fn, joints)
 
 
-def compute_single_link_matrix(origin_translation, origin_orientation, rotation_axis,
+def compute_single_link_matrix(origin_translation, origin_rotation, rotation_axis,
                                translation_axis, dh_params, joint_type, joint_param):
     """
     Compute a single link's transformation matrix.
@@ -145,7 +145,7 @@ def compute_single_link_matrix(origin_translation, origin_orientation, rotation_
     Parameters
     ----------
     origin_translation: jnp.ndarray (3,)
-    origin_orientation: jnp.ndarray (3,)
+    origin_rotation: jnp.ndarray (3, 3)
     rotation_axis: jnp.ndarray (3,)
     translation_axis: jnp.ndarray (3,)
     dh_params: jnp.ndarray (4,)
@@ -167,18 +167,18 @@ def compute_single_link_matrix(origin_translation, origin_orientation, rotation_
     # Revolute joint
     def revolute_link(theta):
         return geom.compute_link_frame_matrix_revolute(
-            origin_translation, origin_orientation, rotation_axis, theta
+            origin_translation, origin_rotation, rotation_axis, theta
         )
 
     # Prismatic joint
     def prismatic_link(mu):
         return geom.compute_link_frame_matrix_prismatic(
-            origin_translation, origin_orientation, translation_axis, mu
+            origin_translation, origin_rotation, translation_axis, mu
         )
 
     # Fixed joint
     def fixed_link(_):
-        return geom.compute_link_frame_matrix_fixed(origin_translation, origin_orientation)
+        return geom.compute_link_frame_matrix_fixed(origin_translation, origin_rotation)
 
     # Denavit-Hartenberg links
     def dh_classic_link(theta):
@@ -218,7 +218,7 @@ def forward_kinematics_jax(joints, chain_params):
     def body_fn(i, frame_matrix):
         link_matrix = compute_single_link_matrix(
             chain_params['origin_translations'][i],
-            chain_params['origin_orientations'][i],
+            chain_params['origin_rotations'][i],
             chain_params['rotation_axes'][i],
             chain_params['translation_axes'][i],
             chain_params['dh_params'][i],
@@ -252,7 +252,7 @@ def forward_kinematics_full_jax(joints, chain_params):
     def scan_fn(frame_matrix, link_idx):
         link_matrix = compute_single_link_matrix(
             chain_params['origin_translations'][link_idx],
-            chain_params['origin_orientations'][link_idx],
+            chain_params['origin_rotations'][link_idx],
             chain_params['rotation_axes'][link_idx],
             chain_params['translation_axes'][link_idx],
             chain_params['dh_params'][link_idx],

@@ -89,7 +89,12 @@ class URDFLink(Link):
     origin_translation: numpy.array
         The translation vector. (In URDF, attribute "xyz" of the "origin" element)
     origin_orientation: numpy.array
-        The orientation of the link. (In URDF, attribute "rpy" of the "origin" element)
+        Optional: the orientation of the link, as roll, pitch, yaw angles. (In URDF, attribute "rpy" of the
+        "origin" element)
+    origin_rotation: numpy.array
+        Optional: the orientation of the link, as a 3x3 rotation matrix. Give either ``origin_orientation`` or
+        ``origin_rotation``; without any, the orientation is the identity. The link stores this matrix and uses it as
+        is: unlike roll, pitch, yaw angles, it has no singularity.
     rotation: numpy.array
         The rotation axis of the link. (In URDF, attribute "xyz" of the "axis" element)
     angle_representation: str
@@ -121,7 +126,7 @@ class URDFLink(Link):
     def __init__(self,
                  name: str,
                  origin_translation: np.ndarray,
-                 origin_orientation: np.ndarray,
+                 origin_orientation: np.ndarray | None = None,
                  rotation: np.ndarray | None = None,
                  translation: np.ndarray | None = None,
                  bounds=None,
@@ -130,12 +135,18 @@ class URDFLink(Link):
                  joint_type: str = "revolute",
                  mimic_joint: str | None = None,
                  mimic_multiplier: float = 1.0,
-                 mimic_offset: float = 0.0
+                 mimic_offset: float = 0.0,
+                 origin_rotation: np.ndarray | None = None
                  ):
         Link.__init__(self, name=name, bounds=bounds, length=np.linalg.norm(origin_translation))
         self.use_symbolic_matrix = use_symbolic_matrix
         self.origin_translation = np.array(origin_translation)
-        self.origin_orientation = np.array(origin_orientation)
+        if origin_orientation is not None and origin_rotation is not None:
+            raise ValueError("Give either origin_orientation or origin_rotation, not both")
+        if origin_rotation is not None:
+            self.origin_rotation = origin_rotation
+        else:
+            self.origin_orientation = [0, 0, 0] if origin_orientation is None else origin_orientation
         if rotation is not None:
             self.rotation = np.array(rotation)
             self.has_rotation = True
@@ -175,6 +186,32 @@ class URDFLink(Link):
             mu = sympy.symbols("mu")
             self.symbolic_transformation_matrix = self._apply_geometric_transformations(theta=theta, mu=mu, symbolic=True)
 
+    @property
+    def origin_rotation(self):
+        """The orientation of the link, as a 3x3 rotation matrix"""
+        return self._origin_rotation
+
+    @origin_rotation.setter
+    def origin_rotation(self, matrix):
+        matrix = np.array(matrix, dtype=float)
+        if matrix.shape != (3, 3):
+            raise ValueError(f"origin_rotation must be a 3x3 matrix, got shape {matrix.shape}")
+        self._origin_rotation = matrix
+        self._origin_orientation = None
+
+    @property
+    def origin_orientation(self):
+        """The orientation of the link, as roll, pitch, yaw angles (computed from the rotation matrix if needed)"""
+        if self._origin_orientation is None:
+            self._origin_orientation = geometry.rotation_matrix_to_rpy(self._origin_rotation)
+        return self._origin_orientation
+
+    @origin_orientation.setter
+    def origin_orientation(self, angles):
+        angles = np.array(angles)
+        self._origin_rotation = geometry.rpy_matrix(*angles)
+        self._origin_orientation = angles
+
     def __repr__(self):
         return (f"""URDF Link {self.name} :
     Type : {self.joint_type}
@@ -189,7 +226,7 @@ class URDFLink(Link):
             return np.dot(
                 geometry.homogeneous_translation_matrix(*self.origin_translation),
                 np.dot(
-                    geometry.cartesian_to_homogeneous(geometry.rpy_matrix(*self.origin_orientation)),
+                    geometry.cartesian_to_homogeneous(self.origin_rotation),
                     geometry.cartesian_to_homogeneous_vectors(self.rotation * self.axis_length)
                 )
             )
@@ -201,7 +238,7 @@ class URDFLink(Link):
             return np.dot(
                 geometry.homogeneous_translation_matrix(*self.origin_translation),
                 np.dot(
-                    geometry.cartesian_to_homogeneous(geometry.rpy_matrix(*self.origin_orientation)),
+                    geometry.cartesian_to_homogeneous(self.origin_rotation),
                     geometry.cartesian_to_homogeneous_vectors(self.translation * self.axis_length)
                 )
             )
@@ -237,7 +274,7 @@ class URDFLink(Link):
             symbolic_frame_matrix = symbolic_frame_matrix * sympy.Matrix(geometry.homogeneous_translation_matrix(*self.origin_translation))
 
             # Apply orientation matrix
-            symbolic_frame_matrix = symbolic_frame_matrix * geometry.cartesian_to_homogeneous(geometry.rpy_matrix(*self.origin_orientation))
+            symbolic_frame_matrix = symbolic_frame_matrix * geometry.cartesian_to_homogeneous(self.origin_rotation)
 
             # Apply rotation matrix
             if self.has_rotation:
@@ -260,7 +297,7 @@ class URDFLink(Link):
             frame_matrix = np.dot(frame_matrix, geometry.homogeneous_translation_matrix(*self.origin_translation))
 
             # Apply orientation
-            frame_matrix = np.dot(frame_matrix, geometry.cartesian_to_homogeneous(geometry.rpy_matrix(*self.origin_orientation)))
+            frame_matrix = np.dot(frame_matrix, geometry.cartesian_to_homogeneous(self.origin_rotation))
 
             # Apply rotation matrix
             if self.has_rotation:

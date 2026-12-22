@@ -126,7 +126,7 @@ def _parse_body_transform(body_elem, compiler_settings):
     Returns
     -------
     tuple
-        (translation, orientation_rpy) where orientation is in radians
+        (translation, rotation) where rotation is the 3x3 rotation matrix of the body frame
     """
     # Parse position
     pos = [0, 0, 0]
@@ -134,34 +134,34 @@ def _parse_body_transform(body_elem, compiler_settings):
         pos = [float(x) for x in body_elem.attrib["pos"].split()]
 
     # Parse orientation - MJCF supports multiple formats
-    orientation_rpy = [0, 0, 0]
+    rotation = np.eye(3)
 
     if "quat" in body_elem.attrib:
         quat = [float(x) for x in body_elem.attrib["quat"].split()]
-        orientation_rpy = mjcf_utils.quat_to_rpy(quat)
+        rotation = mjcf_utils.quat_to_rotation_matrix(quat)
 
     elif "axisangle" in body_elem.attrib:
         axisangle = [float(x) for x in body_elem.attrib["axisangle"].split()]
         angle = axisangle[3]
         if compiler_settings["angle"] == "degree":
             angle = np.radians(angle)
-        orientation_rpy = mjcf_utils.axisangle_to_rpy(axisangle[:3], angle)
+        rotation = mjcf_utils.axisangle_to_rotation_matrix(axisangle[:3], angle)
 
     elif "euler" in body_elem.attrib:
         euler = [float(x) for x in body_elem.attrib["euler"].split()]
         if compiler_settings["angle"] == "degree":
             euler = [np.radians(e) for e in euler]
-        orientation_rpy = mjcf_utils.euler_to_rpy(euler, compiler_settings["eulerseq"])
+        rotation = mjcf_utils.euler_to_rotation_matrix(euler, compiler_settings["eulerseq"])
 
     elif "xyaxes" in body_elem.attrib:
         xyaxes = [float(x) for x in body_elem.attrib["xyaxes"].split()]
-        orientation_rpy = mjcf_utils.xyaxes_to_rpy(xyaxes)
+        rotation = mjcf_utils.xyaxes_to_rotation_matrix(xyaxes)
 
     elif "zaxis" in body_elem.attrib:
         zaxis = [float(x) for x in body_elem.attrib["zaxis"].split()]
-        orientation_rpy = mjcf_utils.zaxis_to_rpy(zaxis)
+        rotation = mjcf_utils.zaxis_to_rotation_matrix(zaxis)
 
-    return pos, orientation_rpy
+    return pos, rotation
 
 
 def _normalized_joint_axis(joint_info):
@@ -237,7 +237,7 @@ def _parse_joint(joint_elem, compiler_settings, default_settings):
 BALL_JOINT_AXES = (("x", [1.0, 0.0, 0.0]), ("y", [0.0, 1.0, 0.0]), ("z", [0.0, 0.0, 1.0]))
 
 
-def _ball_joint_links(joint_info, origin_translation, origin_orientation):
+def _ball_joint_links(joint_info, origin_translation, origin_rotation):
     """
     Expand a ball joint into three revolute links, around the X, Y and Z axes of the joint frame, in that order.
 
@@ -256,8 +256,8 @@ def _ball_joint_links(joint_info, origin_translation, origin_orientation):
         The ball joint, parsed by ``_parse_joint``
     origin_translation: list
         Position of the joint in the frame of the previous link
-    origin_orientation: list
-        Orientation (RPY) of the joint frame in the frame of the previous link
+    origin_rotation: numpy.array
+        Rotation matrix of the joint frame in the frame of the previous link
 
     Returns
     -------
@@ -269,7 +269,7 @@ def _ball_joint_links(joint_info, origin_translation, origin_orientation):
         "name": "{}_{}".format(joint_info["name"], suffix),
         "type": "revolute",
         "origin_translation": origin_translation if index == 0 else [0, 0, 0],
-        "origin_orientation": origin_orientation if index == 0 else [0, 0, 0],
+        "origin_rotation": origin_rotation if index == 0 else np.eye(3),
         "rotation": axis,
         "translation": None,
         "bounds": (-max_angle, max_angle)
@@ -322,7 +322,7 @@ def _traverse_body_tree(defaults, body_elem, compiler_settings, chain_path, base
     childclass = defaults["bodies"][body_elem]
 
     # Parse body transform
-    body_pos, body_orientation = _parse_body_transform(body_elem, compiler_settings)
+    body_pos, body_rotation = _parse_body_transform(body_elem, compiler_settings)
     body_pos = [body_pos[j] + parent_offset[j] for j in range(3)]
     # Translation from the frame of this body's last link back to the body frame, for the children
     child_offset = [0.0, 0.0, 0.0]
@@ -336,7 +336,7 @@ def _traverse_body_tree(defaults, body_elem, compiler_settings, chain_path, base
             "name": body_name,
             "type": "fixed",
             "origin_translation": body_pos,
-            "origin_orientation": body_orientation,
+            "origin_rotation": body_rotation,
             "axis": None,
             "bounds": (-np.inf, np.inf)
         })
@@ -357,12 +357,11 @@ def _traverse_body_tree(defaults, body_elem, compiler_settings, chain_path, base
             # last anchor to the body frame (child_offset).
             anchor = np.array(joint_info["pos"], dtype=float)
             if i == 0:
-                body_rotation = geometry.rpy_matrix(*body_orientation)
                 origin_translation = (np.array(body_pos, dtype=float) + body_rotation @ anchor).tolist()
-                origin_orientation = body_orientation
+                origin_rotation = body_rotation
             else:
                 origin_translation = (anchor + np.array(child_offset)).tolist()
-                origin_orientation = [0, 0, 0]
+                origin_rotation = np.eye(3)
             child_offset = (-anchor).tolist()
 
             # Map MJCF joint types to IKPy joint types
@@ -373,16 +372,15 @@ def _traverse_body_tree(defaults, body_elem, compiler_settings, chain_path, base
                 rotation_axis = _normalized_joint_axis(joint_info)
                 translation_axis = None
                 if ref != 0:
-                    origin_rotation = geometry.rpy_matrix(*origin_orientation) @ geometry.axis_rotation_matrix(rotation_axis, -ref)
-                    origin_orientation = mjcf_utils.rotation_matrix_to_rpy(origin_rotation)
+                    origin_rotation = origin_rotation @ geometry.axis_rotation_matrix(rotation_axis, -ref)
             elif joint_info["type"] in ["slide", "prismatic"]:
                 ikpy_type = "prismatic"
                 rotation_axis = None
                 translation_axis = _normalized_joint_axis(joint_info)
                 if ref != 0:
-                    origin_translation = (np.array(origin_translation) - ref * geometry.rpy_matrix(*origin_orientation) @ translation_axis).tolist()
+                    origin_translation = (np.array(origin_translation) - ref * origin_rotation @ translation_axis).tolist()
             elif joint_info["type"] == "ball":
-                chain_path.extend(_ball_joint_links(joint_info, origin_translation, origin_orientation))
+                chain_path.extend(_ball_joint_links(joint_info, origin_translation, origin_rotation))
                 continue
             elif joint_info["type"] == "free":
                 warnings.warn(f"Free joint '{joint_info['name']}' not supported, treating as fixed")
@@ -398,7 +396,7 @@ def _traverse_body_tree(defaults, body_elem, compiler_settings, chain_path, base
                 "name": joint_info["name"],
                 "type": ikpy_type,
                 "origin_translation": origin_translation,
-                "origin_orientation": origin_orientation,
+                "origin_rotation": origin_rotation,
                 "rotation": rotation_axis,
                 "translation": translation_axis,
                 "bounds": tuple(joint_info["range"])
@@ -423,7 +421,7 @@ def _traverse_body_tree(defaults, body_elem, compiler_settings, chain_path, base
             "name": f"{body_name}_frame",
             "type": "fixed",
             "origin_translation": child_offset,
-            "origin_orientation": [0, 0, 0],
+            "origin_rotation": np.eye(3),
             "bounds": (-np.inf, np.inf)
         })
 
@@ -553,7 +551,7 @@ def get_mjcf_parameters(mjcf_file, base=None, tip=None, tip_offset=None, symboli
             name=link_info["name"],
             bounds=link_info.get("bounds", (-np.inf, np.inf)),
             origin_translation=link_info["origin_translation"],
-            origin_orientation=link_info["origin_orientation"],
+            origin_rotation=link_info["origin_rotation"],
             rotation=link_info.get("rotation"),
             translation=link_info.get("translation"),
             use_symbolic_matrix=symbolic,
