@@ -49,6 +49,34 @@ def test_plot_urdf_tree(baxter_urdf):
     _ = get_urdf_tree(baxter_urdf, root_element="base", out_image_path="./out/baxter")
 
 
+def test_urdf_tree_children():
+    urdf_file = "out/urdf_tree_children.urdf"
+    with open(urdf_file, "w") as file:
+        file.write(
+            """<?xml version="1.0"?>
+<robot name="test">
+  <link name="base"/>
+  <link name="left"/>
+  <link name="right"/>
+  <link name="right_tip"/>
+  <joint name="j_left" type="fixed"><parent link="base"/><child link="left"/></joint>
+  <joint name="j_right" type="fixed"><parent link="base"/><child link="right"/></joint>
+  <joint name="j_tip" type="fixed"><parent link="right"/><child link="right_tip"/></joint>
+</robot>
+"""
+        )
+
+    try:
+        dot, tree = get_urdf_tree(urdf_file, root_element="base")
+    finally:
+        os.remove(urdf_file)
+
+    assert list(tree.children_links) == ["left", "right"]
+    assert list(tree.children_links["right"].children_links) == ["right_tip"]
+    assert any("link_base -> joint_j_left" in line for line in dot.body)
+    assert any("link_right -> joint_j_tip" in line for line in dot.body)
+
+
 def test_chain_from_joints(poppy_ergo_urdf):
     joint_list = ["m1", "m2", "m3", "m4", "m5", "m6"]
     elements_list = URDF.get_chain_from_joints(poppy_ergo_urdf, joints=joint_list)

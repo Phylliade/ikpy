@@ -6,25 +6,18 @@ LINK_COLOR = "blue"
 JOINT_COLOR = "green"
 
 
-def _get_next_joints(root, current_link):
-    current_link_name = current_link.attrib["name"]
-    next_joints = []
+def _index_urdf_tree(root):
+    """Index joints by parent link and links by name, preserving document order."""
+    joints_by_parent = {}
     for joint in root.findall("joint"):
-        if joint.find("parent").attrib["link"] == current_link_name:
-            next_joints.append(joint)
+        parent_name = joint.find("parent").attrib["link"]
+        joints_by_parent.setdefault(parent_name, []).append(joint)
 
-    return next_joints
-
-
-def _get_next_links(root, current_joint):
-    child_link_name = current_joint.findall("child")[0].attrib['link']
-    child_link = None
+    links_by_name = {}
     for link in root.findall("link"):
-        if link.attrib["name"] == child_link_name:
-            child_link = link
-            break
+        links_by_name.setdefault(link.attrib["name"], link)
 
-    return [child_link]
+    return joints_by_parent, links_by_name
 
 
 class URDFTree:
@@ -40,13 +33,14 @@ class URDFTree:
         return f"URDF Link: {self.name};\n"
 
 
-def _create_robot_tree_aux(dot, root, current_link, current_robot_link):
+def _create_robot_tree_aux(dot, joints_by_parent, links_by_name, current_link, current_robot_link):
     """
 
     Parameters
     ----------
     dot: Digraph
-    root
+    joints_by_parent: dict
+    links_by_name: dict
     current_link
     current_robot_link
 
@@ -54,12 +48,7 @@ def _create_robot_tree_aux(dot, root, current_link, current_robot_link):
     -------
 
     """
-    # TODO: This implementation could be greatly improved
-    # Instead of doing a research of child links for each of the links and passing through all of the links (O(n^2))
-    # We should instead parse each links and create their child/parent relationship once
-    # For example in a dict
-    # And with this we just a have to go through this dict to build the _URDFLInk data structure
-    for next_joint in _get_next_joints(root, current_link):
+    for next_joint in joints_by_parent.get(current_link.attrib["name"], []):
         # NOTE: We need to create IDs that are unique to each joint/link and use them as node ids
         # Actually, some joints and links can have the same name, and they would appear as the same node in the final graph
 
@@ -70,15 +59,14 @@ def _create_robot_tree_aux(dot, root, current_link, current_robot_link):
         dot.edge("link_" + current_link.attrib["name"], next_joint_id)
 
         # Get link associated with each joint
-        next_link = _get_next_links(root, next_joint)[0]
+        next_link = links_by_name[next_joint.find("child").attrib["link"]]
         next_robot_link = URDFTree(name=next_link.attrib["name"])
         current_robot_link.children_links[next_link.attrib["name"]] = next_robot_link
         next_link_id = "link_" + next_link.attrib["name"]
         dot.node(next_link_id, label=next_link.attrib["name"], shape="box", color=LINK_COLOR, fillcolor="lightgrey", style="filled")
         dot.edge(next_joint_id, next_link_id)
 
-        if next_link is not None:
-            _create_robot_tree_aux(dot, root, next_link, next_robot_link)
+        _create_robot_tree_aux(dot, joints_by_parent, links_by_name, next_link, next_robot_link)
 
 
 def get_urdf_tree(urdf_path, root_element, out_image_path=None, legend=False):
@@ -117,7 +105,8 @@ def get_urdf_tree(urdf_path, root_element, out_image_path=None, legend=False):
     dot.node("link_" + root_element, label=root_element, shape="box", color=LINK_COLOR, fillcolor="lightgrey", style="filled")
 
     # Parse the tree
-    _create_robot_tree_aux(dot, root, base_link, urdf_tree)
+    joints_by_parent, links_by_name = _index_urdf_tree(root)
+    _create_robot_tree_aux(dot, joints_by_parent, links_by_name, base_link, urdf_tree)
 
     if legend:
         # Add a little legend
