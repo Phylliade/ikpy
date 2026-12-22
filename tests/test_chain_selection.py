@@ -190,8 +190,11 @@ def test_json_round_trip_both_formats(tmp_path):
     with warnings.catch_warnings():
         warnings.simplefilter("error", DeprecationWarning)
         baxter = chain.Chain.from_json_file("../resources/baxter/baxter_left_arm.json")
-        # Its elements name a link of the left arm where the right one is meant: only the joints count
-        pepper = chain.Chain.from_json_file("../resources/pepper/pepper_right_arm.json")
+        # The former pepper_right_arm.json: its elements name links of the left arm where the right ones are
+        # meant, without consequence, since only the joints count
+        pepper = chain.Chain.from_json_file(write_v1_json(tmp_path, "../resources/pepper/pepper.urdf", [
+            "base_link", "base_link_fixedjoint", "torso", "RShoulderPitch", "RShoulder", "RShoulderRoll", "RBicep",
+            "RElbowYaw", "RElbow", "RElbowRoll", "RForeArm", "RWristYaw", "l_wrist", "RHand", "l_gripper"], [0, 0, 0], name="pepper_right_arm"))
     assert names(baxter)[-2:] == ["left_endpoint", "last_joint"]
     assert names(pepper) == ["Base link", "base_link_fixedjoint", "RShoulderPitch", "RShoulderRoll", "RElbowYaw", "RElbowRoll", "RWristYaw", "RHand", "last_joint"]
     # Saved again, a v1 chain is in the format v2

@@ -1,28 +1,21 @@
 {
-  "elements": [
-    "base_link",
-    "base_link_fixedjoint",
-    "torso",
-    "HeadYaw",
-    "Neck",
-    "HeadPitch",
-    "Head"
+  "base": "base_link",
+  "tip": "CameraTop_optical_frame_fixedjoint",
+  "tip_offset": [
+    0.0,
+    0.0,
+    0.0
   ],
   "urdf_file": "pepper.urdf",
-  "active_links_mask": [
-    0,
-    true,
-    true,
-    0,
-    0,
-    0,
-    0
-  ],
-  "last_link_vector": [
-    0,
+  "active_joints_mask": [
     0.0,
-    0
+    0.0,
+    true,
+    true,
+    0.0,
+    0.0,
+    0.0
   ],
   "name": "pepper_head",
-  "version": "v1"
+  "version": "v2"
 }
