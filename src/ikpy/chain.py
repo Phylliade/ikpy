@@ -336,6 +336,47 @@ class Chain:
             self._coefficients_generation = link_lib.geometry_generation
         return self._stacked_coefficients
 
+    def _forward_kinematics_and_jacobian(self, joints):
+        """The frame of the end effector and its derivative with respect to each active joint
+
+        Parameters
+        ----------
+        joints: numpy.array
+            The values of all the joints, (n_links,). The mimic joints are derived from their masters
+
+        Returns
+        -------
+        frame: numpy.array
+            The 4x4 frame of the end effector
+        derivatives: numpy.array
+            (n_active, 4, 4): the derivative of the frame with respect to each active joint, the joints mimicking it
+            included
+        """
+        q = _joint_values(joints)
+        if self.mimic_dependencies:
+            q = self._derive_mimic_joints(q)
+        frames = self._link_frames(q)
+        # d/dq of W[0] + q W[1] + sin(q) W[2] + cos(q) W[3]
+        basis = np.stack([np.zeros_like(q), np.ones_like(q), np.cos(q), -np.sin(q)], axis=1)
+        frame_derivatives = np.einsum("nk,nkij->nij", basis, self._coefficients())
+        n_links = len(frames)
+        # The end effector is P[i] @ frames[i] @ S[i], with P the products before link i and S the products after
+        prefixes = np.empty_like(frames)
+        suffixes = np.empty_like(frames)
+        prefixes[0] = np.eye(4)
+        for i in range(1, n_links):
+            prefixes[i] = prefixes[i - 1] @ frames[i - 1]
+        suffixes[-1] = np.eye(4)
+        for i in range(n_links - 2, -1, -1):
+            suffixes[i] = frames[i + 1] @ suffixes[i + 1]
+        frame = prefixes[-1] @ frames[-1]
+        derivatives = prefixes @ frame_derivatives @ suffixes
+        # A mimicking joint moves with its master: dq_index / dq_master = multiplier. Walked from the last
+        # dependency, so that a joint mimicking another mimicking joint reaches the root master
+        for (index, master_index, multiplier, _) in reversed(self.mimic_dependencies):
+            derivatives[master_index] = derivatives[master_index] + multiplier * derivatives[index]
+        return frame, derivatives[self.active_links_mask]
+
     def _link_frames(self, q):
         """The frame of each link relative to the previous one, for the joint values q: (n_links, 4, 4)"""
         basis = np.stack([np.ones_like(q), q, np.sin(q), np.cos(q)], axis=1)

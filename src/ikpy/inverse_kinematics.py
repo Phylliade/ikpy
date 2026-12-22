@@ -303,82 +303,41 @@ def inverse_kinematic_optimization(chain, target_frame, starting_nodes_angles, r
     if optimizer not in ["least_squares", "scalar"]:
         raise ValueError(f"Unknown solver: {optimizer}")
 
-    # Begin with the position
-    target = target_frame[:3, -1]
+    if orientation_mode not in (None, "X", "Y", "Z", "all"):
+        raise ValueError(f"Unknown orientation mode: {orientation_mode}")
+    if orientation_mode is None and no_position:
+        raise ValueError("Unable to optimize against neither position or orientation")
 
-    # Initial function call when optimizing
-    def optimize_basis(x):
-        # y = np.append(starting_nodes_angles[:chain.first_active_joint], x)
-        y = chain.active_to_full(x, starting_nodes_angles)
-        fk = chain.forward_kinematics(y)
-
-        return fk
-
-    # Compute error to target
-    def optimize_target_function(fk):
-        target_error = (fk[:3, -1] - target)
-
-        # We need to return the fk, it will be used in a later function
-        # This way, we don't have to recompute it
-        return target_error
-
-    if orientation_mode is None:
-        if no_position:
-            raise ValueError("Unable to optimize against neither position or orientation")
-
-        else:
-            def optimize_function(x):
-                fk = optimize_basis(x)
-                target_error = optimize_target_function(fk)
-                return target_error
+    # The residuals are the position error (3,), then the orientation error: one axis (3,) or the whole
+    # rotation (9,), weighted by ORIENTATION_COEFF. Both are linear in the end effector frame, so their
+    # derivatives are read in the derivatives of the frame
+    if orientation_mode in ("X", "Y", "Z"):
+        orientation_slice = (slice(0, 3), "XYZ".index(orientation_mode))
+    elif orientation_mode == "all":
+        orientation_slice = (slice(0, 3), slice(0, 3))
     else:
-        # Only get the first orientation vector
-        if orientation_mode == "X":
-            target_orientation = target_frame[:3, 0]
+        orientation_slice = None
 
-            def get_orientation(fk):
-                return fk[:3, 0]
-
-        elif orientation_mode == "Y":
-            target_orientation = target_frame[:3, 1]
-
-            def get_orientation(fk):
-                return fk[:3, 1]
-
-        elif orientation_mode == "Z":
-            target_orientation = target_frame[:3, 2]
-
-            def get_orientation(fk):
-                return fk[:3, 2]
-
-        elif orientation_mode == "all":
-            target_orientation = target_frame[:3, :3]
-
-            def get_orientation(fk):
-                return fk[:3, :3]
-        else:
-            raise ValueError(f"Unknown orientation mode: {orientation_mode}")
-
+    def residuals_of(frame):
+        """The residuals of a frame, or of a stack of frames (..., 4, 4) for their derivatives"""
+        errors = []
         if not no_position:
-            def optimize_function(x):
-                # Note: This function casts x into a np.float64 array, to have good precision in the computation of the gradients
-                fk = optimize_basis(x)
+            errors.append(frame[..., :3, 3])
+        if orientation_slice is not None:
+            errors.append(ORIENTATION_COEFF * frame[(...,) + orientation_slice].reshape(frame.shape[:-2] + (-1,)))
+        return np.concatenate(errors, axis=-1)
 
-                target_error = optimize_target_function(fk)
-                orientation_error = (get_orientation(fk) - target_orientation).ravel()
+    target_residuals = residuals_of(np.asarray(target_frame, dtype=float))
 
-                # Put more pressure on optimizing the distance to target, to avoid being stuck in a local minimum where the orientation is perfectly reached, but the target is nowhere to be reached
-                total_error = np.concatenate([target_error, ORIENTATION_COEFF * orientation_error])
+    if starting_nodes_angles is None:
+        raise ValueError("starting_nodes_angles must be specified")
 
-                return total_error
-        else:
-            def optimize_function(x):
-                fk = optimize_basis(x)
+    def optimize_function(x):
+        return residuals_of(chain.forward_kinematics(chain.active_to_full(x, starting_nodes_angles))) - target_residuals
 
-                orientation_error = (get_orientation(fk) - target_orientation).ravel()
-                total_error = orientation_error
-
-                return total_error
+    def optimize_jacobian(x):
+        _, derivatives = chain._forward_kinematics_and_jacobian(chain.active_to_full(x, starting_nodes_angles))
+        return residuals_of(derivatives).T
 
     if starting_nodes_angles is None:
         raise ValueError("starting_nodes_angles must be specified")
@@ -392,8 +351,12 @@ def inverse_kinematic_optimization(chain, target_frame, starting_nodes_angles, r
         # Separate residuals: adding the penalty to each component of the error would bias the solution
         def optimize_total(x):
             return np.concatenate([optimize_function(x), joint_motion_weight * (x - starting_active_angles)])
+
+        def optimize_total_jacobian(x):
+            return np.concatenate([optimize_jacobian(x), joint_motion_weight * np.eye(len(x))])
     else:
         optimize_total = optimize_function
+        optimize_total_jacobian = optimize_jacobian
 
     # Compute bounds
     real_bounds = [link.bounds for link in chain.links]
@@ -423,6 +386,8 @@ def inverse_kinematic_optimization(chain, target_frame, starting_nodes_angles, r
     elif optimizer == "least_squares":
         # We need to unzip the bounds
         real_bounds = np.moveaxis(real_bounds, -1, 0)
+        # The exact jacobian, from the precomputed derivatives of the links, rather than finite differences
+        optimizer_options.setdefault("jac", optimize_total_jacobian)
         res = scipy.optimize.least_squares(optimize_total, x0, bounds=real_bounds, **optimizer_options)
 
     if res.status != -1:

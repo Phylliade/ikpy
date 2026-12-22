@@ -109,3 +109,43 @@ def test_none_joint_values_count_as_zero():
 def test_post_transform_must_be_4x4():
     with pytest.raises(ValueError):
         Joint("j", [0, 0, 0], rotation=[0, 0, 1], post_transform=np.eye(3))
+
+
+def _mixed_chain():
+    """Revolute, prismatic, classic DH, a post transform and a mimic joint"""
+    return Chain([
+        OriginLink(),
+        URDFLink("r1", [0, 0, 0.3], [0.2, -0.4, 0.1], rotation=[0, 1, 1], bounds=(-3, 3)),
+        URDFLink("p", [0.1, 0, 0.2], [0, 0.3, 0], translation=[1, 0, 0], joint_type="prismatic", bounds=(-1, 1)),
+        DHLink("dh", d=0.1, a=0.25, alpha=0.7, theta=0.2, bounds=(-3, 3)),
+        Joint("post", [0, 0.1, 0.1], rotation=[1, 0, 0], post_transform=POST, bounds=(-3, 3)),
+        URDFLink("mimic", [0.05, 0, 0.1], rotation=[0, 0, 1], mimic_joint="r1", mimic_multiplier=-0.5, mimic_offset=0.2),
+        URDFLink("tip", [0.1, 0, 0], joint_type="fixed"),
+    ])
+
+
+def test_jacobian_matches_finite_differences():
+    chain = _mixed_chain()
+    rng = np.random.default_rng(3)
+    active = np.flatnonzero(chain.active_links_mask)
+    for _ in range(5):
+        q = rng.uniform(-1, 1, size=len(chain.links))
+        frame, derivatives = chain._forward_kinematics_and_jacobian(q)
+        np.testing.assert_allclose(frame, chain.forward_kinematics(q), atol=1e-14)
+        assert derivatives.shape == (len(active), 4, 4)
+        for k, i in enumerate(active):
+            dq = np.zeros_like(q)
+            dq[i] = 1e-6
+            numerical = (chain.forward_kinematics(q + dq) - chain.forward_kinematics(q - dq)) / 2e-6
+            np.testing.assert_allclose(derivatives[k], numerical, atol=1e-8)
+
+
+@pytest.mark.parametrize("orientation_mode", [None, "X", "all"])
+def test_ik_with_exact_jacobian_reaches_the_target(orientation_mode):
+    chain = _mixed_chain()
+    goal = chain.forward_kinematics([0, 0.7, 0.3, -0.4, 0.9, 0, 0])
+    solution = chain.inverse_kinematics_frame(goal, initial_position=[0, 0.5, 0.1, -0.2, 0.6, 0, 0], orientation_mode=orientation_mode)
+    reached = chain.forward_kinematics(solution)
+    np.testing.assert_allclose(reached[:3, 3], goal[:3, 3], atol=1e-8)
+    if orientation_mode == "all":
+        np.testing.assert_allclose(reached[:3, :3], goal[:3, :3], atol=1e-8)
