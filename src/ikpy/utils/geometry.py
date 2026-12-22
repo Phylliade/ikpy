@@ -3,7 +3,6 @@
 This module contains helper functions used to compute 3D geometric transformations.
 """
 import numpy as np
-import sympy
 
 
 def rx_matrix(theta):
@@ -26,6 +25,7 @@ def rz_matrix(theta):
 
 def symbolic_rz_matrix(symbolic_theta):
     """Matrice symbolique de rotation autour de l'axe Z"""
+    import sympy
     return sympy.Matrix([
         [sympy.cos(symbolic_theta), -sympy.sin(symbolic_theta), 0],
         [sympy.sin(symbolic_theta), sympy.cos(symbolic_theta), 0],
@@ -49,6 +49,7 @@ def rotation_matrix(phi, theta, psi):
 
 def symbolic_rotation_matrix(phi, theta, symbolic_psi):
     """Return a rotation matrix where psi is symbolic"""
+    import sympy
     return sympy.Matrix(rz_matrix(phi)) * sympy.Matrix(rx_matrix(theta)) * symbolic_rz_matrix(symbolic_psi)
 
 
@@ -75,6 +76,7 @@ def axis_rotation_matrix(axis, theta):
 
 def symbolic_axis_rotation_matrix(axis, symbolic_theta):
     """Returns a rotation matrix around the given axis"""
+    import sympy
     [x, y, z] = axis
     c = sympy.cos(symbolic_theta)
     s = sympy.sin(symbolic_theta)
@@ -90,6 +92,7 @@ def get_translation_matrix(mu):
 
 def get_symbolic_translation_matrix(mu):
     """Returns a translation matrix of the given mu"""
+    import sympy
     translation_matrix = sympy.eye(4)
     translation_matrix[:3, 3] = mu
     return sympy.Matrix(translation_matrix)
@@ -132,6 +135,7 @@ def cartesian_to_homogeneous(cartesian_matrix, matrix_type="numpy"):
     if matrix_type == "numpy":
         homogeneous_matrix = np.eye(dimension_x + 1)
     elif matrix_type == "sympy":
+        import sympy
         homogeneous_matrix = sympy.eye(dimension_x + 1)
     else:
         raise ValueError(f"Unknown matrix_type: {matrix_type}")

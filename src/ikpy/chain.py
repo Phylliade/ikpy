@@ -25,6 +25,15 @@ except ImportError:
     JAX_AVAILABLE = False
 
 
+def _joint_values(joints):
+    """The joint values as a float array, a None (the value of a fixed link in old code) counting as 0"""
+    values = np.array(joints, dtype=float)
+    if np.isnan(values).any():
+        # numpy reads None as nan: only the None become 0, a genuine nan stays
+        values = np.array([0.0 if value is None else value for value in joints], dtype=float)
+    return values
+
+
 def _is_bool(value):
     return isinstance(value, (bool, np.bool_))
 
@@ -301,28 +310,36 @@ class Chain:
             return self.jax_cache.forward_kinematics(joints, full_kinematics=full_kinematics)
 
         # Default numpy implementation
+        q = _joint_values(joints)
         if self.mimic_dependencies:
             # The dependent (mimic) joints take the value derived from their master, whatever was given for them
-            joints = self._derive_mimic_joints(list(joints))
-        frame_matrix = np.eye(4)
+            q = self._derive_mimic_joints(q)
+        frames = self._link_frames(q)
 
+        frame_matrix = frames[0]
         if full_kinematics:
-            frame_matrixes = []
-
-        for link, joint_parameters in zip(self.links, joints):
-            # Compute iteratively the position
-            # NB : Use asarray to avoid old sympy problems
-            # FIXME: The casting to array is a loss of time
-            frame_matrix = np.dot(frame_matrix, np.asarray(link.get_link_frame_matrix(joint_parameters)))
-            if full_kinematics:
-                # rotation_axe = np.dot(frame_matrix, link.rotation)
+            frame_matrixes = [frame_matrix]
+            for frame in frames[1:]:
+                frame_matrix = frame_matrix @ frame
                 frame_matrixes.append(frame_matrix)
-
-        # Return the matrix, or matrixes
-        if full_kinematics:
             return frame_matrixes
-        else:
-            return frame_matrix
+        for frame in frames[1:]:
+            frame_matrix = frame_matrix @ frame
+        return frame_matrix
+
+    def _coefficients(self):
+        """The precomputed transformations of the links, stacked: (n_links, 4, 4, 4), see :attr:`ikpy.link.Joint.coefficients`
+
+        Restacked when the geometry of a joint changed since the last call."""
+        if getattr(self, "_coefficients_generation", None) != link_lib.geometry_generation or len(self._stacked_coefficients) != len(self.links):
+            self._stacked_coefficients = np.stack([link.coefficients for link in self.links])
+            self._coefficients_generation = link_lib.geometry_generation
+        return self._stacked_coefficients
+
+    def _link_frames(self, q):
+        """The frame of each link relative to the previous one, for the joint values q: (n_links, 4, 4)"""
+        basis = np.stack([np.ones_like(q), q, np.sin(q), np.cos(q)], axis=1)
+        return np.einsum("nk,nkij->nij", basis, self._coefficients())
 
     @staticmethod
     def _target_frame(target_position, target_orientation, orientation_mode):

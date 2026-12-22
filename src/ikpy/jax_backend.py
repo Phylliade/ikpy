@@ -11,7 +11,6 @@ import jax.numpy as jnp
 import numpy as np
 
 from ikpy.inverse_kinematics import resolve_optimizer_options, strictly_inside_bounds
-from ikpy.utils import jax_geometry as geom
 
 # Check if JAX is available
 JAX_AVAILABLE = True
@@ -29,77 +28,18 @@ def extract_chain_parameters(chain):
     Returns
     -------
     dict
-        Dictionary containing all link parameters as JAX arrays
+        Dictionary containing all link parameters as JAX arrays: ``coefficients``, the precomputed
+        transformations of the links (n_links, 4, 4, 4), see :attr:`ikpy.link.Joint.coefficients`, and
+        the mimic relations
     """
-    n_links = len(chain.links)
-
-    # Initialize arrays
-    origin_translations = []
-    origin_rotations = []
-    rotation_axes = []
-    translation_axes = []
-    joint_types = []  # 0=origin, 1=revolute (and continuous), 2=prismatic, 3=fixed, 4=classic DH, 5=modified DH
-    dh_params = []  # (d, a, alpha, theta) of DH links, zeros otherwise
-
-    for link in chain.links:
-        if link.__class__.__name__ == "OriginLink":
-            origin_translations.append([0.0, 0.0, 0.0])
-            origin_rotations.append(np.eye(3).tolist())
-            rotation_axes.append([0.0, 0.0, 1.0])
-            translation_axes.append([0.0, 0.0, 0.0])
-            joint_types.append(0)  # Origin link
-            dh_params.append([0.0, 0.0, 0.0, 0.0])
-        elif link.__class__.__name__ == "URDFLink":
-            dh_params.append([0.0, 0.0, 0.0, 0.0])
-            origin_translations.append(link.origin_translation.tolist())
-            origin_rotations.append(link.origin_rotation.tolist())
-
-            if link.has_rotation and link.rotation is not None:
-                rotation_axes.append(link.rotation.tolist())
-            else:
-                rotation_axes.append([0.0, 0.0, 1.0])
-
-            if link.has_translation and link.translation is not None:
-                translation_axes.append(link.translation.tolist())
-            else:
-                translation_axes.append([0.0, 0.0, 0.0])
-
-            if link.joint_type in ("revolute", "continuous"):
-                joint_types.append(1)
-            elif link.joint_type == "prismatic":
-                joint_types.append(2)
-            else:  # fixed
-                joint_types.append(3)
-        elif link.__class__.__name__ == "DHLink":
-            # The frame of a DH link is a function of its four parameters only
-            origin_translations.append([0.0, 0.0, 0.0])
-            origin_rotations.append(np.eye(3).tolist())
-            rotation_axes.append([0.0, 0.0, 1.0])
-            translation_axes.append([0.0, 0.0, 0.0])
-            dh_params.append([float(link.d), float(link.a), float(link.alpha), float(link.theta)])
-            convention = getattr(link, "convention", "classic")
-            if convention == "classic":
-                joint_types.append(4)
-            elif convention == "modified":
-                joint_types.append(5)
-            else:
-                raise ValueError(f"Unknown DH convention: {convention}")
-        else:
-            raise ValueError(f"Unknown link type: {link.__class__.__name__}")
-
     # Mimic relations, in dependency order (a master always comes before
     # the joints mimicking it): the joint at dep_indices[i] takes the value
     # dep_multipliers[i] * joints[dep_masters[i]] + dep_offsets[i]
     mimic_dependencies = chain.mimic_dependencies
 
     return {
-        'origin_translations': jnp.array(origin_translations),
-        'origin_rotations': jnp.array(origin_rotations),
-        'rotation_axes': jnp.array(rotation_axes),
-        'translation_axes': jnp.array(translation_axes),
-        'joint_types': jnp.array(joint_types, dtype=jnp.int32),
-        'dh_params': jnp.array(dh_params),
-        'n_links': n_links,
+        'coefficients': jnp.array(chain._coefficients()),
+        'n_links': len(chain.links),
         'dep_indices': jnp.array([dep[0] for dep in mimic_dependencies], dtype=jnp.int32),
         'dep_masters': jnp.array([dep[1] for dep in mimic_dependencies], dtype=jnp.int32),
         'dep_multipliers': jnp.array([dep[2] for dep in mimic_dependencies]),
@@ -137,63 +77,16 @@ def apply_mimic_relations(joints, chain_params):
     return jax.lax.fori_loop(0, chain_params['dep_indices'].shape[0], body_fn, joints)
 
 
-def compute_single_link_matrix(origin_translation, origin_rotation, rotation_axis,
-                               translation_axis, dh_params, joint_type, joint_param):
-    """
-    Compute a single link's transformation matrix.
+def link_frames_jax(joints, chain_params):
+    """The frame of each link relative to the previous one: (n_links, 4, 4)
 
-    Parameters
-    ----------
-    origin_translation: jnp.ndarray (3,)
-    origin_rotation: jnp.ndarray (3, 3)
-    rotation_axis: jnp.ndarray (3,)
-    translation_axis: jnp.ndarray (3,)
-    dh_params: jnp.ndarray (4,)
-        (d, a, alpha, theta) for a DH link, ignored otherwise
-    joint_type: int
-        0=origin, 1=revolute, 2=prismatic, 3=fixed, 4=classic DH, 5=modified DH
-    joint_param: float
-        The joint parameter (angle for revolute and DH, displacement for prismatic)
+    Every link is ``W[0] + q W[1] + sin(q) W[2] + cos(q) W[3]``, computed for all the links at once."""
+    basis = jnp.stack([jnp.ones_like(joints), joints, jnp.sin(joints), jnp.cos(joints)], axis=1)
+    return jnp.einsum("nk,nkij->nij", basis, chain_params['coefficients'].astype(joints.dtype))
 
-    Returns
-    -------
-    jnp.ndarray (4, 4)
-        The transformation matrix
-    """
-    # Origin link - identity
-    def origin_link(_):
-        return jnp.eye(4)
 
-    # Revolute joint
-    def revolute_link(theta):
-        return geom.compute_link_frame_matrix_revolute(
-            origin_translation, origin_rotation, rotation_axis, theta
-        )
-
-    # Prismatic joint
-    def prismatic_link(mu):
-        return geom.compute_link_frame_matrix_prismatic(
-            origin_translation, origin_rotation, translation_axis, mu
-        )
-
-    # Fixed joint
-    def fixed_link(_):
-        return geom.compute_link_frame_matrix_fixed(origin_translation, origin_rotation)
-
-    # Denavit-Hartenberg links
-    def dh_classic_link(theta):
-        return geom.compute_link_frame_matrix_dh_classic(dh_params, theta)
-
-    def dh_modified_link(theta):
-        return geom.compute_link_frame_matrix_dh_modified(dh_params, theta)
-
-    # Use lax.switch for conditional selection (JIT-compatible)
-    # Note: lax.switch clamps the index into range, so every joint type must have its branch here
-    return jax.lax.switch(
-        joint_type,
-        [origin_link, revolute_link, prismatic_link, fixed_link, dh_classic_link, dh_modified_link],
-        joint_param
-    )
+# Above this number of links, the product of the frames is a loop rather than unrolled at compilation
+_UNROLL_MAX_LINKS = 64
 
 
 def forward_kinematics_jax(joints, chain_params):
@@ -213,22 +106,14 @@ def forward_kinematics_jax(joints, chain_params):
         The end-effector transformation matrix
     """
     joints = apply_mimic_relations(joints, chain_params)
-    frame_matrix = jnp.eye(4)
-
-    def body_fn(i, frame_matrix):
-        link_matrix = compute_single_link_matrix(
-            chain_params['origin_translations'][i],
-            chain_params['origin_rotations'][i],
-            chain_params['rotation_axes'][i],
-            chain_params['translation_axes'][i],
-            chain_params['dh_params'][i],
-            chain_params['joint_types'][i],
-            joints[i]
-        )
-        return jnp.dot(frame_matrix, link_matrix)
-
-    frame_matrix = jax.lax.fori_loop(0, chain_params['n_links'], body_fn, frame_matrix)
-    return frame_matrix
+    frames = link_frames_jax(joints, chain_params)
+    n_links = chain_params['n_links']
+    if n_links <= _UNROLL_MAX_LINKS:
+        frame_matrix = frames[0]
+        for i in range(1, n_links):
+            frame_matrix = frame_matrix @ frames[i]
+        return frame_matrix
+    return jax.lax.fori_loop(1, n_links, lambda i, frame: frame @ frames[i], frames[0])
 
 
 def forward_kinematics_full_jax(joints, chain_params):
@@ -248,22 +133,9 @@ def forward_kinematics_full_jax(joints, chain_params):
         Transformation matrices for all links
     """
     joints = apply_mimic_relations(joints, chain_params)
-
-    def scan_fn(frame_matrix, link_idx):
-        link_matrix = compute_single_link_matrix(
-            chain_params['origin_translations'][link_idx],
-            chain_params['origin_rotations'][link_idx],
-            chain_params['rotation_axes'][link_idx],
-            chain_params['translation_axes'][link_idx],
-            chain_params['dh_params'][link_idx],
-            chain_params['joint_types'][link_idx],
-            joints[link_idx]
-        )
-        new_frame = jnp.dot(frame_matrix, link_matrix)
-        return new_frame, new_frame
-
-    _, all_frames = jax.lax.scan(scan_fn, jnp.eye(4), jnp.arange(chain_params['n_links']))
-    return all_frames
+    frames = link_frames_jax(joints, chain_params)
+    # The frame of link i is frames[0] @ ... @ frames[i]: a prefix product, in about log2(n_links) steps
+    return jax.lax.associative_scan(jnp.matmul, frames)
 
 
 class JaxKinematicsCache:

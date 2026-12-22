@@ -1,13 +1,48 @@
 """
 .. module:: link
-This module implements the Link class.
+This module implements the links of a kinematic chain.
+
+Every link is a :class:`Joint`: a fixed transformation (its origin), the motion of a joint, then an optional fixed
+transformation after the joint. :class:`URDFLink`, :class:`DHLink` and :class:`OriginLink` only differ by how they
+are described: they all build a :class:`Joint`.
+
+The transformation of a joint is precomputed when it is built, as four constant 4x4 matrices: for a joint value q,
+
+    M(q) = A + q * C + sin(q) * B + cos(q) * D
+
+(for a revolute joint C = 0, for a prismatic joint B = D = 0, for a fixed joint only A is left). The kinematics then
+only compute sin(q) and cos(q) and a weighted sum, for every link of a chain at once.
 """
 
+import itertools
+
 import numpy as np
-import sympy
 
 # Ikpy imports
 from ikpy.utils import geometry
+
+# Incremented on every change of the geometry of a joint, so that a chain knows when to restack the coefficients of
+# its joints (see :meth:`ikpy.chain.Chain._coefficients`)
+_geometry_generation = itertools.count()
+geometry_generation = next(_geometry_generation)
+
+
+def _bump_generation():
+    global geometry_generation
+    geometry_generation = next(_geometry_generation)
+
+
+def _frozen(array):
+    """A read-only float copy: the geometry of a joint is changed by assigning its attributes, not in place"""
+    array = np.array(array, dtype=float)
+    array.setflags(write=False)
+    return array
+
+
+def _skew(axis):
+    """The 4x4 homogeneous matrix of the cross product by ``axis``"""
+    x, y, z = axis
+    return np.array([[0, -z, y, 0], [z, 0, -x, 0], [-y, x, 0, 0], [0, 0, 0, 0]], dtype=float)
 
 
 class Link:
@@ -41,7 +76,7 @@ class Link:
         self.has_rotation = False
         self.has_translation = False
         self.joint_type = None
-        # Mimic relation (URDF "mimic" element): only URDFLink fills these
+        # Mimic relation (URDF "mimic" element)
         self.mimic_joint = None
         self.mimic_multiplier = 1.0
         self.mimic_offset = 0.0
@@ -77,50 +112,47 @@ class Link:
         raise NotImplementedError
 
 
-class URDFLink(Link):
-    """Link in URDF representation.
+class Joint(Link):
+    """A link of a kinematic chain: a fixed origin, the motion of a joint, then an optional fixed transformation
+
+    The frame of the link, relative to the previous one, is ``T(origin_translation) R(origin_rotation) J(q) P``,
+    with ``J(q)`` the rotation by ``q`` about ``rotation`` (revolute and continuous joints), the translation by
+    ``q`` along ``translation`` (prismatic joints) or the identity (fixed joints), and ``P`` the
+    ``post_transform`` (the identity by default).
+
+    The origin is the ``<origin>`` of a URDF joint. The post transform only serves the descriptions where a fixed
+    transformation comes after the motion, as the classic Denavit-Hartenberg convention: see :class:`DHLink`.
 
     Parameters
     ----------
     name: str
         The name of the link
-    bounds: tuple
-        Optional : The bounds of the link. Defaults to None
     origin_translation: numpy.array
-        The translation vector. (In URDF, attribute "xyz" of the "origin" element)
+        The translation of the origin, (3,)
     origin_orientation: numpy.array
-        Optional: the orientation of the link, as roll, pitch, yaw angles. (In URDF, attribute "rpy" of the
-        "origin" element)
-    origin_rotation: numpy.array
-        Optional: the orientation of the link, as a 3x3 rotation matrix. Give either ``origin_orientation`` or
-        ``origin_rotation``; without any, the orientation is the identity. The link stores this matrix and uses it as
-        is: unlike roll, pitch, yaw angles, it has no singularity.
+        The orientation of the origin, as roll, pitch, yaw angles (the ``rpy`` of a URDF ``<origin>``). Give either
+        this or `origin_rotation`. Defaults to no rotation
     rotation: numpy.array
-        The rotation axis of the link. (In URDF, attribute "xyz" of the "axis" element)
+        The rotation axis of a revolute or continuous joint, (3,)
+    translation: numpy.array
+        The translation axis of a prismatic joint, (3,)
+    bounds: tuple
+        The bounds of the joint value. Defaults to (-inf, inf)
     angle_representation: str
-        Optional : The representation used by the angle. Currently supported representations : rpy. Defaults to rpy, the URDF standard.
+        Only "rpy" is supported
     use_symbolic_matrix: bool
-        whether the transformation matrix is stored as a Numpy array or as a Sympy symbolic matrix.
+        Ignored: the transformation is always precomputed, without sympy
     joint_type: str
-        The URDF "type" attribute of the joint. Only support for revolute, continuous and prismatic joint for the moment
+        "revolute", "continuous", "prismatic" or "fixed"
     mimic_joint: str
-        Optional: the name of the joint this joint mimics (the URDF "mimic" element). The value of a
-        mimicking joint is derived from its master joint: ``value = mimic_multiplier * value(master) + mimic_offset``.
-        Defaults to None (not a mimicking joint).
+        The name of the joint mimicked by this one, which then takes the value
+        ``mimic_multiplier * master + mimic_offset``
     mimic_multiplier: float
-        The multiplier of the mimic relation. Defaults to 1.
     mimic_offset: float
-        The offset of the mimic relation. Defaults to 0.
-
-    Returns
-    -------
-    URDFLink
-        The link object
-
-    Example
-    -------
-
-    URDFlink()
+    origin_rotation: numpy.array
+        The orientation of the origin, as a 3x3 rotation matrix. Give either this or `origin_orientation`
+    post_transform: numpy.array
+        A fixed 4x4 transformation applied after the motion of the joint. Defaults to the identity
     """
 
     def __init__(self,
@@ -136,30 +168,27 @@ class URDFLink(Link):
                  mimic_joint: str | None = None,
                  mimic_multiplier: float = 1.0,
                  mimic_offset: float = 0.0,
-                 origin_rotation: np.ndarray | None = None
+                 origin_rotation: np.ndarray | None = None,
+                 post_transform: np.ndarray | None = None,
                  ):
         Link.__init__(self, name=name, bounds=bounds, length=np.linalg.norm(origin_translation))
+        if angle_representation != "rpy":
+            raise ValueError(f"Unknown angle representation: {angle_representation}")
         self.use_symbolic_matrix = use_symbolic_matrix
-        self.origin_translation = np.array(origin_translation)
+        self._coefficients = None
+        self.origin_translation = origin_translation
         if origin_orientation is not None and origin_rotation is not None:
             raise ValueError("Give either origin_orientation or origin_rotation, not both")
         if origin_rotation is not None:
             self.origin_rotation = origin_rotation
         else:
             self.origin_orientation = [0, 0, 0] if origin_orientation is None else origin_orientation
-        if rotation is not None:
-            self.rotation = np.array(rotation)
-            self.has_rotation = True
-        else:
-            self.rotation = None
-            self.has_rotation = False
-        # FIXME: We cast to np array, but the type already asks for a np array
-        if translation is not None:
-            self.has_translation = True
-            self.translation = np.array(translation)
-        else:
-            self.has_translation = False
-            self.translation = None
+        self.post_transform = post_transform
+
+        self.has_rotation = rotation is not None
+        self.has_translation = translation is not None
+        self.rotation = rotation
+        self.translation = translation
 
         # Check that the given joint type matches the given parameters
         if joint_type in ("revolute", "continuous"):
@@ -172,7 +201,6 @@ class URDFLink(Link):
         elif joint_type == "fixed":
             if not (not self.has_rotation and not self.has_translation):
                 raise ValueError(f"Joint type is 'fixed' but rotation axis = {self.has_rotation} and translation axis = {self.has_translation}")
-
         else:
             raise ValueError(f"Unknown joint type: {joint_type}")
         self.joint_type = joint_type
@@ -180,40 +208,123 @@ class URDFLink(Link):
         self.mimic_multiplier = float(mimic_multiplier)
         self.mimic_offset = float(mimic_offset)
 
-        if use_symbolic_matrix:
-            # Symbolic angle parametrizing the rotation of the current joint
-            theta = sympy.symbols("theta")
-            mu = sympy.symbols("mu")
-            self.symbolic_transformation_matrix = self._apply_geometric_transformations(theta=theta, mu=mu, symbolic=True)
+    # ------------------------------------------------------------------ geometry
+    def _changed(self):
+        self._coefficients = None
+        _bump_generation()
+
+    @property
+    def origin_translation(self):
+        """The translation of the origin of the link, (3,)"""
+        return self._origin_translation
+
+    @origin_translation.setter
+    def origin_translation(self, vector):
+        vector = _frozen(vector)
+        if vector.shape != (3,):
+            raise ValueError(f"origin_translation must be a vector of 3 values, got shape {vector.shape}")
+        self._origin_translation = vector
+        self._changed()
 
     @property
     def origin_rotation(self):
-        """The orientation of the link, as a 3x3 rotation matrix"""
+        """The orientation of the origin of the link, as a 3x3 rotation matrix"""
         return self._origin_rotation
 
     @origin_rotation.setter
     def origin_rotation(self, matrix):
-        matrix = np.array(matrix, dtype=float)
+        matrix = _frozen(matrix)
         if matrix.shape != (3, 3):
             raise ValueError(f"origin_rotation must be a 3x3 matrix, got shape {matrix.shape}")
         self._origin_rotation = matrix
         self._origin_orientation = None
+        self._changed()
 
     @property
     def origin_orientation(self):
-        """The orientation of the link, as roll, pitch, yaw angles (computed from the rotation matrix if needed)"""
+        """The orientation of the origin of the link, as roll, pitch, yaw angles (computed from the rotation matrix if needed)"""
         if self._origin_orientation is None:
-            self._origin_orientation = geometry.rotation_matrix_to_rpy(self._origin_rotation)
+            self._origin_orientation = _frozen(geometry.rotation_matrix_to_rpy(self._origin_rotation))
         return self._origin_orientation
 
     @origin_orientation.setter
     def origin_orientation(self, angles):
-        angles = np.array(angles)
-        self._origin_rotation = geometry.rpy_matrix(*angles)
+        angles = _frozen(angles)
+        self.origin_rotation = geometry.rpy_matrix(*angles)
         self._origin_orientation = angles
 
+    @property
+    def post_transform(self):
+        """The fixed 4x4 transformation applied after the motion of the joint, or None for the identity"""
+        return self._post_transform
+
+    @post_transform.setter
+    def post_transform(self, matrix):
+        if matrix is not None:
+            matrix = _frozen(matrix)
+            if matrix.shape != (4, 4):
+                raise ValueError(f"post_transform must be a 4x4 matrix, got shape {matrix.shape}")
+        self._post_transform = matrix
+        self._changed()
+
+    @property
+    def rotation(self):
+        """The rotation axis of a revolute or continuous joint, or None"""
+        return self._rotation
+
+    @rotation.setter
+    def rotation(self, axis):
+        self._rotation = None if axis is None else _frozen(axis)
+        self._changed()
+
+    @property
+    def translation(self):
+        """The translation axis of a prismatic joint, or None"""
+        return self._translation
+
+    @translation.setter
+    def translation(self, axis):
+        self._translation = None if axis is None else _frozen(axis)
+        self._changed()
+
+    @property
+    def origin_matrix(self):
+        """The 4x4 transformation of the origin, before the motion of the joint"""
+        return geometry.to_transformation_matrix(self.origin_translation, self.origin_rotation)
+
+    @property
+    def coefficients(self):
+        """The precomputed transformation of the link: a (4, 4, 4) array W such that, for a joint value q, the frame
+        of the link is ``W[0] + q * W[1] + sin(q) * W[2] + cos(q) * W[3]``"""
+        if self._coefficients is None:
+            self._coefficients = _frozen(self._compute_coefficients())
+        return self._coefficients
+
+    def _compute_coefficients(self):
+        before = self.origin_matrix
+        after = np.eye(4) if self.post_transform is None else self.post_transform
+        W = np.zeros((4, 4, 4))
+        if self.has_rotation:
+            # Rodrigues: J(q) = I + sin(q) K + (1 - cos(q)) K^2 = (I + K^2) + sin(q) K + cos(q) (-K^2)
+            axis = self.rotation / np.linalg.norm(self.rotation)
+            K = _skew(axis)
+            K2 = K @ K
+            W[0] = before @ (np.eye(4) + K2) @ after
+            W[2] = before @ K @ after
+            W[3] = -before @ K2 @ after
+        elif self.has_translation:
+            # J(q) = I + q P, with P the translation by the axis
+            P = np.zeros((4, 4))
+            P[:3, 3] = self.translation
+            W[0] = before @ after
+            W[1] = before @ P @ after
+        else:
+            W[0] = before @ after
+        return W
+
+    # ------------------------------------------------------------------ kinematics
     def __repr__(self):
-        return (f"""URDF Link {self.name} :
+        return (f"""Joint {self.name} :
     Type : {self.joint_type}
     Bounds : {self.bounds}
     Origin Translation : {self.origin_translation}
@@ -246,72 +357,23 @@ class URDFLink(Link):
             raise ValueError("This link doesn't provide a translation")
 
     def get_link_frame_matrix(self, parameters):
-        if self.joint_type in ("revolute", "continuous"):
-            theta = parameters
-            mu = None
-        elif self.joint_type == "prismatic":
-            theta = None
-            mu = parameters
-        elif self.joint_type == "fixed":
-            theta = None
-            mu = None
-        else:
-            raise ValueError
-        if self.use_symbolic_matrix:
-            frame_matrix = self.symbolic_transformation_matrix(theta, mu)
-        else:
-            frame_matrix = self._apply_geometric_transformations(theta, mu, symbolic=False)
-
-        return frame_matrix
-
-    def _apply_geometric_transformations(self, theta, mu, symbolic):
-
-        if symbolic:
-            # Symbolic angle parametrizing the rotation of the current joint
-            symbolic_frame_matrix = np.eye(4)
-
-            # Apply translation matrix
-            symbolic_frame_matrix = symbolic_frame_matrix * sympy.Matrix(geometry.homogeneous_translation_matrix(*self.origin_translation))
-
-            # Apply orientation matrix
-            symbolic_frame_matrix = symbolic_frame_matrix * geometry.cartesian_to_homogeneous(self.origin_rotation)
-
-            # Apply rotation matrix
-            if self.has_rotation:
-                symbolic_frame_matrix = symbolic_frame_matrix * geometry.cartesian_to_homogeneous(geometry.symbolic_axis_rotation_matrix(self.rotation, theta), matrix_type="sympy")
-
-            # Apply translation
-            if self.has_translation:
-                translation_vector = self.translation * mu
-                symbolic_frame_matrix = symbolic_frame_matrix * geometry.get_symbolic_translation_matrix(translation_vector)
-
-            symbolic_frame_matrix = sympy.lambdify([theta, mu], symbolic_frame_matrix, "numpy")
-
-            return symbolic_frame_matrix
-
-        else:
-            # Init the transformation matrix
-            frame_matrix = np.eye(4)
-
-            # First, apply translation matrix
-            frame_matrix = np.dot(frame_matrix, geometry.homogeneous_translation_matrix(*self.origin_translation))
-
-            # Apply orientation
-            frame_matrix = np.dot(frame_matrix, geometry.cartesian_to_homogeneous(self.origin_rotation))
-
-            # Apply rotation matrix
-            if self.has_rotation:
-                frame_matrix = np.dot(frame_matrix, geometry.cartesian_to_homogeneous(geometry.axis_rotation_matrix(self.rotation, theta)))
-
-            # Apply translation
-            if self.has_translation:
-                translation_vector = self.translation * mu
-                frame_matrix = np.dot(frame_matrix, geometry.get_translation_matrix(translation_vector))
-
-            return frame_matrix
+        """The 4x4 frame of the link relative to the previous one, for the joint value `parameters`"""
+        q = 0.0 if parameters is None else float(parameters)
+        W = self.coefficients
+        return W[0] + q * W[1] + np.sin(q) * W[2] + np.cos(q) * W[3]
 
 
-class DHLink(Link):
+class URDFLink(Joint):
+    """A link described as a URDF joint: its origin (translation and roll, pitch, yaw), then its motion
+
+    See :class:`Joint` for the parameters.
+    """
+
+    def __repr__(self):
+        return "URDF Link" + Joint.__repr__(self)[len("Joint"):]
+
+
+class DHLink(Joint):
     """Link in Denavit-Hartenberg representation.
 
     Parameters
@@ -330,11 +392,15 @@ class DHLink(Link):
     theta: float
         angle about previous z, from old x to new x
     use_symbolic_matrix: bool
-        whether the transformation matrix is stored as Numpy array or as a Sympy symbolic matrix.
+        Ignored: the transformation is always precomputed, without sympy
     convention: str
         The DH convention: "classic" (Denavit-Hartenberg, the default) or "modified" (Craig).
         With the classic convention, the link frame is Rz(theta) Tz(d) Tx(a) Rx(alpha).
         With the modified convention, the link frame is Rx(alpha) Tx(a) Rz(theta) Tz(d).
+
+    The joint rotates about z by the joint value, added to `theta`. Both conventions are a :class:`Joint`: the
+    modified one is an origin ``Rx(alpha) Tx(a) Rz(theta) Tz(d)`` then the rotation about z, the classic one an
+    origin ``Tz(d) Rz(theta)``, the rotation about z, then the post transform ``Tx(a) Rx(alpha)``.
 
     Returns
     -------
@@ -343,52 +409,42 @@ class DHLink(Link):
     """
 
     def __init__(self, name=None, d=0, a=0, alpha=0, theta=0, bounds=None, use_symbolic_matrix=True, length=0, convention="classic"):
-        Link.__init__(self, name=name, length=length, bounds=bounds)
-        self.use_symbolic_matrix = use_symbolic_matrix
+        if convention not in ("classic", "modified"):
+            raise ValueError(f"Unknown DH convention: {convention}. Expected 'classic' or 'modified'")
+        Tz = geometry.homogeneous_translation_matrix(0, 0, d)
+        Tx = geometry.homogeneous_translation_matrix(a, 0, 0)
+        Rz = geometry.cartesian_to_homogeneous(geometry.rz_matrix(theta))
+        Rx = geometry.cartesian_to_homogeneous(geometry.rx_matrix(alpha))
+        if convention == "classic":
+            # Rz(q + theta) Tz(d) Tx(a) Rx(alpha) = [Tz(d) Rz(theta)] Rz(q) [Tx(a) Rx(alpha)], Tz commuting with Rz
+            origin, post = Tz @ Rz, Tx @ Rx
+        else:
+            # Rx(alpha) Tx(a) Rz(q + theta) Tz(d) = [Rx(alpha) Tx(a) Rz(theta) Tz(d)] Rz(q)
+            origin, post = Rx @ Tx @ Rz @ Tz, None
+        Joint.__init__(self, name=name, origin_translation=origin[:3, 3], origin_rotation=origin[:3, :3],
+                       rotation=[0, 0, 1], bounds=bounds, use_symbolic_matrix=use_symbolic_matrix,
+                       joint_type="revolute", post_transform=post)
+        self.length = length
+        self.axis_length = length
         self.d = d
         self.a = a
         self.alpha = alpha
         self.theta = theta
-        if convention not in ("classic", "modified"):
-            raise ValueError(f"Unknown DH convention: {convention}. Expected 'classic' or 'modified'")
         self.convention = convention
-        self.joint_type = "revolute"
 
     def __repr__(self):
         return f"DH Link name={self.name} convention={self.convention} d={self.d} a={self.a} alpha={self.alpha} theta={self.theta} bounds={self.bounds}"
 
-    def get_link_frame_matrix(self, parameters):
-        """ Computes the homogeneous transformation matrix for this link. """
-        theta = parameters
-        ct = np.cos(theta + self.theta)
-        st = np.sin(theta + self.theta)
-        ca = np.cos(self.alpha)
-        sa = np.sin(self.alpha)
 
-        if self.convention == "classic":
-            # Rz(theta) Tz(d) Tx(a) Rx(alpha)
-            return np.array(((ct, -st * ca, st * sa, self.a * ct),
-                             (st, ct * ca, -ct * sa, self.a * st),
-                             (0, sa, ca, self.d),
-                             (0, 0, 0, 1)))
-        else:
-            # Rx(alpha) Tx(a) Rz(theta) Tz(d)
-            return np.array(((ct, -st, 0, self.a),
-                             (st * ca, ct * ca, -sa, -sa * self.d),
-                             (st * sa, ct * sa, ca, ca * self.d),
-                             (0, 0, 0, 1)))
-
-
-class OriginLink(Link):
+class OriginLink(Joint):
     """The link at the origin of the robot"""
     def __init__(self):
-        Link.__init__(self, name="Base link", length=1)
-        self.has_rotation = False
-        self.has_translation = False
-        self.joint_type = "fixed"
+        Joint.__init__(self, name="Base link", origin_translation=[0, 0, 0], joint_type="fixed")
+        self.length = 1
+        self.axis_length = 1
+
+    def __repr__(self):
+        return f"Origin Link name={self.name}"
 
     def get_rotation_axis(self):
         return [0, 0, 0, 1]
-
-    def get_link_frame_matrix(self, theta):
-        return np.eye(4)
