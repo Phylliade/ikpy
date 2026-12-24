@@ -360,7 +360,8 @@ def inverse_kinematic_optimization(chain, target_frame, starting_nodes_angles, r
         SciPy optimizer in use: :func:`scipy.optimize.least_squares` for "least_squares",
         :func:`scipy.optimize.minimize` for "scalar". Prefer `optimizer_budget` and `tol` when
         they cover your need. The bounds are derived from the chain, so they cannot be set here,
-        and neither can an option a portable argument is already setting.
+        and neither can an option a portable argument is already setting. If the limits of a joint are equal,
+        array-valued options for "least_squares" have no entry for it.
     joint_motion_weight: float
         Optional : how much moving the active joints away from the starting pose costs, against the error on the
         target. The optimizer then minimizes ||error||^2 + joint_motion_weight^2 * ||x - x0||^2, with x0 the
@@ -455,11 +456,21 @@ def inverse_kinematic_optimization(chain, target_frame, starting_nodes_angles, r
     elif optimizer == "least_squares":
         # We need to unzip the bounds
         real_bounds = np.moveaxis(real_bounds, -1, 0)
+        # SciPy refuses equal bounds: a joint whose limits are equal is left out of the optimization, at that value
+        free = real_bounds[0] != real_bounds[1]
+
+        def with_locked_joints(x):
+            x_active = x0.copy()
+            x_active[free] = x
+            return x_active
+
         # The exact jacobian, from the precomputed derivatives of the joints, rather than finite differences
         # (which remain for the custom joints, subclasses of BaseJoint that are not a Joint)
         if chain._all_precomputed():
-            optimizer_options.setdefault("jac", optimize_total_jacobian)
-        res = scipy.optimize.least_squares(optimize_total, x0, bounds=real_bounds, **optimizer_options)
+            optimizer_options.setdefault("jac", lambda x: optimize_total_jacobian(with_locked_joints(x))[:, free])
+        res = scipy.optimize.least_squares(lambda x: optimize_total(with_locked_joints(x)), x0[free],
+                                           bounds=real_bounds[:, free], **optimizer_options)
+        res.x = with_locked_joints(res.x)
 
     if res.status != -1:
         logs.logger.info(f"Inverse kinematic optimisation OK, termination status: {res.status}")
