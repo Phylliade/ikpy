@@ -120,6 +120,17 @@ def _default_joints_mask(joints):
     return ~held, np.where(held, values, np.nan)
 
 
+def _same_jax_inputs(old, new):
+    """Whether a JAX cache built from the inputs ``old`` still matches those of the chain, ``new`` (see
+    :meth:`Chain._jax_inputs`): the same coefficient arrays, bounds and active mask. The coefficients are compared by
+    identity, not with ``ikpy.joint.geometry_generation``, which counts the edits of every chain: an edit of another
+    chain must not recompile this one"""
+    old_coefficients, old_bounds, old_mask = old
+    new_coefficients, new_bounds, new_mask = new
+    return (old_mask == new_mask and old_bounds == new_bounds
+            and all(a is b for a, b in zip(old_coefficients, new_coefficients)))
+
+
 class Chain:
     """The base Chain class
 
@@ -178,8 +189,9 @@ class Chain:
         # Optional argument
         self._urdf_metadata = urdf_metadata
 
-        # JAX backend cache (lazily initialized)
+        # JAX backend cache (lazily initialized), and the inputs it was built from (see _jax_inputs)
         self._jax_cache = None
+        self._jax_cache_inputs = None
         self._jax_precompile = jax_precompile
 
         # If the active_joints_mask is not given, set it to True for every joint
@@ -318,6 +330,9 @@ class Chain:
         """
         Get or initialize the JAX kinematics cache.
 
+        The cache is rebuilt, and so recompiled, when the geometry, the bounds or the active mask of the chain changed
+        since it was built, as the NumPy backend follows these edits. An unchanged chain keeps its cache.
+
         Returns
         -------
         JaxKinematicsCache
@@ -331,10 +346,22 @@ class Chain:
         if not JAX_AVAILABLE:
             raise ImportError("JAX is not installed. Install it with: pip install jax jaxlib")
 
-        if self._jax_cache is None:
-            self._jax_cache = jax_backend.JaxKinematicsCache(self, precompile=self._jax_precompile)
+        inputs = self._jax_inputs()
+        if self._jax_cache is None or not _same_jax_inputs(self._jax_cache_inputs, inputs):
+            cache = jax_backend.JaxKinematicsCache(self, precompile=self._jax_precompile)
+            # Recorded once the cache is built, so that a failed build is tried again on the next use
+            self._jax_cache, self._jax_cache_inputs = cache, inputs
 
         return self._jax_cache
+
+    def _jax_inputs(self):
+        """What the JAX cache copies from the chain, read on every use of :attr:`jax_cache`: the coefficients of the
+        joints, their bounds and the active mask. The coefficients are the arrays of
+        :attr:`ikpy.joint.Joint.coefficients`, which a change of geometry replaces, so they are compared by identity."""
+        coefficients = [joint.coefficients if isinstance(joint, joint_lib.Joint) else None for joint in self.joints]
+        # As bytes, so that a NaN bound equals itself
+        bounds = [np.asarray(joint.bounds, dtype=float).tobytes() for joint in self.joints]
+        return coefficients, bounds, np.asarray(self.active_joints_mask, dtype=bool).tobytes()
 
     def forward_kinematics(self, joints: list, full_kinematics=False, backend: str = "numpy"):
         """Returns the transformation matrix of the forward kinematics
