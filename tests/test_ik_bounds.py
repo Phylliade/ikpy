@@ -4,6 +4,7 @@ import pytest
 # ikpy imports
 from ikpy import chain
 from ikpy import inverse_kinematics as ik
+from ikpy.joint import Joint
 
 XY_TABLE_ARM = "../resources/prismatic/xy_table_arm.urdf"
 
@@ -41,3 +42,19 @@ def test_ik_with_an_initial_position_outside_the_bounds():
     with pytest.warns(UserWarning, match="outside the bounds"):
         joints = my_chain.inverse_kinematics(target, initial_position=[0, -1, 5, 0, 0, 0, 0])
     np.testing.assert_allclose(my_chain.forward_kinematics(joints)[:3, 3], target, atol=1e-4)
+
+
+@pytest.mark.parametrize("orientation_mode", [None, "X", "all"])
+@pytest.mark.parametrize("initial_position", [None, {"n": 4, "seed": 0}])
+@pytest.mark.parametrize("j2_bounds", [(-3, 3), (0.2, 0.2)])
+def test_ik_with_a_joint_whose_limits_are_equal(j2_bounds, initial_position, orientation_mode):
+    """A joint whose limits are equal stays at its only value, also when every joint is like that"""
+    my_chain = chain.Chain([
+        Joint(name="j1", origin_translation=np.array([0, 0, 0.2]), rotation=[0, 0, 1], bounds=(0.7, 0.7)),
+        Joint(name="j2", origin_translation=np.array([0.3, 0, 0]), rotation=[0, 1, 0], bounds=j2_bounds),
+        Joint(name="tip", origin_translation=np.array([0.2, 0, 0]), joint_type="fixed")])
+    target = my_chain.forward_kinematics([0.7, 0.2, 0])
+    joints = my_chain.inverse_kinematics_frame(target, initial_position=initial_position,
+                                               orientation_mode=orientation_mode)
+    assert joints[0] == 0.7
+    np.testing.assert_allclose(my_chain.forward_kinematics(joints), target, atol=1e-4)
