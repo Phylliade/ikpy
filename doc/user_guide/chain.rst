@@ -169,6 +169,7 @@ replaced by the value of the mask, with a warning.
 
    ``False`` in the ``active_joints_mask`` (an inactive joint reading its value from the starting point) is
    deprecated since IKPy 4.5 and emits a ``FutureWarning``: give the value at which to hold the joint instead.
+   A mimic joint keeps ``False``, without a warning: it cannot be held at a value, see :ref:`ug-mimic-joints`.
    The last joint is usually the end effector: setting it active emits a warning.
 
 .. _ug-mimic-joints:

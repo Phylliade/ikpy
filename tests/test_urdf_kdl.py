@@ -148,6 +148,16 @@ def test_mimic_joints_are_not_active(tmp_path):
     assert list(my_chain.active_joints_mask) == [True, True, False, False]
 
 
+def test_the_joints_mask_of_a_mimic_chain_can_be_given_back(tmp_path):
+    my_chain = _mimic_chain(tmp_path)
+    assert my_chain.joints_mask == [0.0, True, False, False]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        again = _mimic_chain(tmp_path, active_joints_mask=my_chain.joints_mask)
+        loaded = chain.Chain.from_json_file(my_chain.to_json_file())
+    assert again.joints_mask == loaded.joints_mask == my_chain.joints_mask
+
+
 def test_mimic_values_are_derived_in_forward_kinematics(tmp_path):
     my_chain = _mimic_chain(tmp_path)
     # Whatever is given for a mimicking joint is ignored: the FK derives it from the master

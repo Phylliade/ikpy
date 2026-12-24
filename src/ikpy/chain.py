@@ -82,7 +82,8 @@ def _parse_joints_mask(active_joints_mask, joints):
         if _is_bool(value):
             if value:
                 active[index] = True
-            else:
+            elif joints[index].mimic_joint is None:
+                # False is the normal value of a mimicking joint, which is never active and cannot be held at a number
                 legacy.append(index)
         elif isinstance(value, (int, float, np.integer, np.floating)) and np.isfinite(value):
             fixed_values[index] = float(value)
