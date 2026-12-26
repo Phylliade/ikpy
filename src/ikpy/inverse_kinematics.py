@@ -68,12 +68,12 @@ def not_reached(errors, max_position_error=MAX_POSITION_ERROR, max_orientation_e
 
 
 def convergence_message(errors, max_position_error=MAX_POSITION_ERROR, max_orientation_error=MAX_ORIENTATION_ERROR):
-    """The message of the IKConvergenceWarning: what was missed, why, and what to do"""
+    """The message of the IKConvergenceWarning: what was missed, why, and what to do (an unchecked error is left out)"""
     position_error, orientation_error = errors
     missed = []
-    if position_error is not None:
+    if position_error is not None and max_position_error is not None:
         missed.append(f"position error {position_error:.3g} m (tolerance {max_position_error:g} m)")
-    if orientation_error is not None:
+    if orientation_error is not None and max_orientation_error is not None:
         missed.append(f"orientation error {orientation_error:.3g} rad (tolerance {max_orientation_error:g} rad)")
     return (
         f"The inverse kinematics did not reach the target: {', '.join(missed)}. Either the target is out of reach, "
