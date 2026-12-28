@@ -294,7 +294,7 @@ def test_inverse_kinematics_on_a_capture():
     trajectory, _ = BVH.get_bvh_motion(CMU, base="Hips", tip="LeftHand", scale=0.0254)
     # Lock the root (position and orientation) and the tip
     mask = [not (link.name.startswith("Hips_") or link.joint_type == "fixed") for link in my_chain.joints]
-    my_chain = chain.Chain.from_bvh_file(CMU, base="Hips", tip="LeftHand", active_joints_mask=mask, scale=0.0254)
+    my_chain = chain.Chain.from_bvh_file(CMU, base="Hips", tip="LeftHand", joints_mask=mask, scale=0.0254)
 
     target = my_chain.forward_kinematics(trajectory[5])
     initial = trajectory[0]

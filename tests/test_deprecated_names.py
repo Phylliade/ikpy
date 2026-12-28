@@ -142,7 +142,7 @@ def test_a_subclass_implementing_get_link_frame_matrix_still_works():
     custom = [Joint.origin(), _OldStyleJoint("a", 0.5), _OldStyleJoint("b", 0.3), Joint(name="tip", origin_translation=[0.2, 0, 0], joint_type="fixed")]
     same = [Joint.origin(), Joint(name="a", origin_translation=[0.5, 0, 0], rotation=[0, 0, 1], bounds=(-3, 3)),
             Joint(name="b", origin_translation=[0.3, 0, 0], rotation=[0, 0, 1], bounds=(-3, 3)), Joint(name="tip", origin_translation=[0.2, 0, 0], joint_type="fixed")]
-    old_chain, new_chain = Chain(custom, active_joints_mask=[0, True, True, 0]), Chain(same, active_joints_mask=[0, True, True, 0])
+    old_chain, new_chain = Chain(custom, joints_mask=[0, True, True, 0]), Chain(same, joints_mask=[0, True, True, 0])
     joints = [0, 0.4, -0.7, 0]
     with pytest.warns(DeprecationWarning, match="_OldStyleJoint implements get_link_frame_matrix.*implement get_frame_matrix instead"):
         frame = old_chain.forward_kinematics(joints)
@@ -170,14 +170,17 @@ def test_a_subclass_implementing_neither_name_raises_without_recursion():
 
 
 def test_chain_links_and_active_links_mask_arguments():
-    new = Chain(_arm_joints(), active_joints_mask=[0, True, True, 0])
+    new = Chain(_arm_joints(), joints_mask=[0, True, True, 0])
     with pytest.warns(DeprecationWarning, match="The links argument is deprecated.*use joints instead") as record:
-        old = Chain(links=_arm_joints(), active_joints_mask=[0, True, True, 0])
+        old = Chain(links=_arm_joints(), joints_mask=[0, True, True, 0])
     assert record[0].filename == __file__
-    with pytest.warns(DeprecationWarning, match="The active_links_mask argument is deprecated.*use active_joints_mask instead") as record:
-        old_mask = Chain(_arm_joints(), active_links_mask=[0, True, True, 0])
+    with pytest.warns(DeprecationWarning, match="The active_joints_mask argument is deprecated.*use joints_mask instead") as record:
+        old_joints_mask = Chain(_arm_joints(), active_joints_mask=[0, True, True, 0])
     assert record[0].filename == __file__
-    for chain in (old, old_mask):
+    with pytest.warns(DeprecationWarning, match="The active_links_mask argument is deprecated.*use joints_mask instead") as record:
+        old_links_mask = Chain(_arm_joints(), active_links_mask=[0, True, True, 0])
+    assert record[0].filename == __file__
+    for chain in (old, old_joints_mask, old_links_mask):
         assert [joint.name for joint in chain.joints] == [joint.name for joint in new.joints]
         np.testing.assert_array_equal(chain.active_joints_mask, new.active_joints_mask)
         assert chain.joints_mask == new.joints_mask
@@ -187,6 +190,8 @@ def test_chain_links_and_active_links_mask_arguments():
 def test_chain_giving_both_names_raises():
     with pytest.raises(TypeError, match="joints or links"):
         Chain(_arm_joints(), links=_arm_joints())
+    with pytest.raises(TypeError, match="joints_mask or active_joints_mask"):
+        Chain(_arm_joints(), joints_mask=[0, True, True, 0], active_joints_mask=[0, True, True, 0])
     with pytest.raises(TypeError, match="active_joints_mask or active_links_mask"):
         Chain(_arm_joints(), active_joints_mask=[0, True, True, 0], active_links_mask=[0, True, True, 0])
     with pytest.raises(TypeError, match="joints"):
@@ -194,7 +199,7 @@ def test_chain_giving_both_names_raises():
 
 
 def test_chain_former_attributes():
-    chain = Chain(_arm_joints(), active_joints_mask=[0, True, True, 0])
+    chain = Chain(_arm_joints(), joints_mask=[0, True, True, 0])
     with pytest.warns(DeprecationWarning, match=r"Chain\.links is deprecated.*use Chain\.joints instead") as record:
         assert chain.links is chain.joints
     assert record[0].filename == __file__
@@ -223,11 +228,16 @@ def test_parsers_active_links_mask_argument(loader, path, selection):
     mask = loader(path, **selection).joints_mask
     # Hold the first active joint at 0.1
     mask[mask.index(True)] = 0.1
-    new = loader(path, active_joints_mask=mask, **selection)
-    with pytest.warns(DeprecationWarning, match="The active_links_mask argument is deprecated.*use active_joints_mask instead") as record:
-        old = loader(path, active_links_mask=mask, **selection)
+    new = loader(path, joints_mask=mask, **selection)
+    with pytest.warns(DeprecationWarning, match="The active_joints_mask argument is deprecated.*use joints_mask instead") as record:
+        old_joints = loader(path, active_joints_mask=mask, **selection)
     assert record[0].filename == __file__
-    assert old.joints_mask == new.joints_mask == mask
+    with pytest.warns(DeprecationWarning, match="The active_links_mask argument is deprecated.*use joints_mask instead") as record:
+        old_links = loader(path, active_links_mask=mask, **selection)
+    assert record[0].filename == __file__
+    assert old_joints.joints_mask == old_links.joints_mask == new.joints_mask == mask
+    with pytest.raises(TypeError, match="joints_mask or active_joints_mask"):
+        loader(path, joints_mask=mask, active_joints_mask=mask, **selection)
     with pytest.raises(TypeError, match="active_joints_mask or active_links_mask"):
         loader(path, active_joints_mask=mask, active_links_mask=mask, **selection)
 
@@ -242,17 +252,18 @@ def test_json_files_keep_loading_the_active_links_mask(tmp_path):
         baxter = Chain.from_json_file(BAXTER_LEFT_ARM)
     assert baxter.joints_mask == json.load(open(BAXTER_LEFT_ARM))["active_links_mask"]
 
-    # A file of the format v2 written before IKPy 5.0
+    # Files written before IKPy 5.0 (active_links_mask) and in IKPy 5.0 (active_joints_mask) load silently
     shutil.copy(POPPY_TORSO, tmp_path / "poppy_torso.URDF")
-    old_file = tmp_path / "old.json"
-    old_file.write_text(json.dumps({"base": "base", "tip": "r_elbow_y", "tip_offset": [0, 0.18, 0], "urdf_file": "poppy_torso.URDF",
-                                    "active_links_mask": TORSO_MASK, "name": "old", "version": "v2"}))
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", DeprecationWarning)
-        old = Chain.from_json_file(str(old_file))
-    assert old.joints_mask == TORSO_MASK
+    for key in ("active_links_mask", "active_joints_mask"):
+        old_file = tmp_path / "old.json"
+        old_file.write_text(json.dumps({"base": "base", "tip": "r_elbow_y", "tip_offset": [0, 0.18, 0], "urdf_file": "poppy_torso.URDF",
+                                        key: TORSO_MASK, "name": "old", "version": "v2"}))
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", DeprecationWarning)
+            old = Chain.from_json_file(str(old_file))
+        assert old.joints_mask == TORSO_MASK
 
-    # Written again, it names the mask active_joints_mask
+    # Written again, it names the mask joints_mask
     saved = json.load(open(old.to_json_file(force=True)))
-    assert saved["active_joints_mask"] == TORSO_MASK and "active_links_mask" not in saved
+    assert saved["joints_mask"] == TORSO_MASK and "active_joints_mask" not in saved and "active_links_mask" not in saved
     assert Chain.from_json_file(str(tmp_path / "old.json")).joints_mask == TORSO_MASK

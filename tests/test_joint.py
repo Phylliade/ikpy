@@ -165,9 +165,65 @@ class _CustomJoint(BaseJoint):
 
 def test_custom_links_still_work_with_numpy():
     chain = Chain([Joint.origin(), _CustomJoint("a", 1.0), _CustomJoint("b", 0.8), Joint("tip", [0, 0, 0], joint_type="fixed")],
-                  active_joints_mask=[0, True, True, 0])
+                  joints_mask=[0, True, True, 0])
     q = [0, 0.4, -0.7, 0]
     expected = _homogeneous(rotation=geometry.rz_matrix(0.4)) @ _homogeneous([1, 0, 0]) @ _homogeneous(rotation=geometry.rz_matrix(-0.7)) @ _homogeneous([0.8, 0, 0])
     np.testing.assert_allclose(chain.forward_kinematics(q), expected, atol=1e-14)
     solution = chain.inverse_kinematics([1.2, 0.6, 0], initial_position=[0, 0.3, 0.5, 0])
     np.testing.assert_allclose(chain.forward_kinematics(solution)[:3, 3], [1.2, 0.6, 0], atol=1e-6)
+
+
+def test_bounds_setter_normalizes_and_bumps_joint_generation():
+    from ikpy import joint as joint_lib
+
+    j = Joint("j", [0, 0, 0.1], rotation=[0, 0, 1], bounds=[-1, 2])
+    assert j.bounds == (-1, 2) and isinstance(j.bounds, tuple)
+    geom_before, joint_before = joint_lib.geometry_generation, joint_lib.joint_generation
+    j.bounds = np.array([-0.5, 0.5])
+    assert j.bounds == (-0.5, 0.5) and isinstance(j.bounds, tuple)
+    assert joint_lib.geometry_generation == geom_before
+    assert joint_lib.joint_generation > joint_before
+    j.bounds = None
+    assert j.bounds == (-np.inf, np.inf)
+
+
+def test_jax_cache_fast_path_and_invalidation(monkeypatch):
+    """Exercise Chain.jax_cache invalidation without requiring JAX to be installed"""
+    from ikpy import chain as chain_mod
+
+    builds = []
+
+    class _FakeCache:
+        def __init__(self, ch, precompile=True):
+            builds.append(ch)
+
+    monkeypatch.setattr(chain_mod, "JAX_AVAILABLE", True)
+    monkeypatch.setattr(chain_mod, "jax_backend", type("_FakeBackend", (), {"JaxKinematicsCache": _FakeCache}), raising=False)
+
+    ch = Chain([Joint.origin(), Joint("j1", [0, 0, 0.2], rotation=[0, 0, 1], bounds=(-1, 1)),
+                Joint("tip", [0.2, 0, 0], joint_type="fixed")])
+    c1 = ch.jax_cache
+    assert ch.jax_cache is c1 and len(builds) == 1
+
+    # Editing another chain bumps joint_generation but must not rebuild ch's cache
+    other = Chain([Joint.origin(), Joint("j1", [0, 0, 0.2], rotation=[0, 0, 1], bounds=(-1, 1))])
+    other.joints[1].bounds = (-0.5, 0.5)
+    assert ch.jax_cache is c1 and len(builds) == 1
+
+    # Editing bounds, geometry, or active_joints_mask (even in place) rebuilds the cache
+    ch.joints[1].bounds = (-0.2, 0.2)
+    c2 = ch.jax_cache
+    assert c2 is not c1 and len(builds) == 2
+
+    ch.joints[1].origin_translation = [0.1, 0, 0.2]
+    c3 = ch.jax_cache
+    assert c3 is not c2 and len(builds) == 3
+
+    ch.active_joints_mask[1] = False
+    c4 = ch.jax_cache
+    assert c4 is not c3 and len(builds) == 4
+
+    # NaN bounds keep the cache
+    ch.joints[1].bounds = np.array([np.nan, np.nan])
+    c5 = ch.jax_cache
+    assert ch.jax_cache is c5 and len(builds) == 5

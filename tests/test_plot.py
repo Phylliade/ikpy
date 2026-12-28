@@ -14,7 +14,7 @@ def _arm(scale):
         Joint(name="shoulder", origin_translation=[0, 0, 0], origin_orientation=[0, 0, 0], rotation=[0, 0, 1]),
         Joint(name="elbow", origin_translation=[scale, 0, 0], origin_orientation=[0, 0, 0], rotation=[0, 0, 1]),
         Joint(name="tip", origin_translation=[scale, 0, 0], origin_orientation=[0, 0, 0], joint_type="fixed"),
-    ], active_joints_mask=[0, True, True, 0])
+    ], joints_mask=[0, True, True, 0])
 
 
 @pytest.mark.parametrize("scale", [0.01, 1, 50])

@@ -106,7 +106,7 @@ def test_modified_dh_chain_forward_kinematics():
         Joint.from_dh(name="j2", a=L1, alpha=0, convention="modified"),
         Joint.from_dh(name="tool", a=L2, alpha=0, convention="modified", bounds=(0, 0)),
     ]
-    my_chain = Chain([Joint.origin()] + links, active_joints_mask=[False, True, True, False])
+    my_chain = Chain([Joint.origin()] + links, joints_mask=[False, True, True, False])
     q1, q2 = 0.4, -0.9
     frame = my_chain.forward_kinematics([0, q1, q2, 0])
     expected = [L1 * np.cos(q1) + L2 * np.cos(q1 + q2), L1 * np.sin(q1) + L2 * np.sin(q1 + q2), 0]

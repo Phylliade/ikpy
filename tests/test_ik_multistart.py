@@ -15,7 +15,7 @@ def planar_2r():
         Joint(name="elbow", origin_translation=[1, 0, 0], origin_orientation=[0, 0, 0], rotation=[0, 0, 1], bounds=(-np.pi, np.pi), use_symbolic_matrix=False),
         Joint(name="tip", origin_translation=[0.8, 0, 0], origin_orientation=[0, 0, 0], use_symbolic_matrix=False, joint_type="fixed"),
     ]
-    return chain.Chain(links, active_joints_mask=[False, True, True, False])
+    return chain.Chain(links, joints_mask=[False, True, True, False])
 
 
 def test_sample_initial_positions():

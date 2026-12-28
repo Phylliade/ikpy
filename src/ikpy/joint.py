@@ -29,10 +29,21 @@ from ikpy.utils import geometry
 _geometry_generation = itertools.count()
 geometry_generation = next(_geometry_generation)
 
+# Incremented on every change of the geometry or the bounds of a joint, so that a chain knows when to check whether
+# its JAX cache must be rebuilt (see :attr:`ikpy.chain.Chain.jax_cache`)
+_joint_generation = itertools.count()
+joint_generation = next(_joint_generation)
+
 
 def _bump_generation():
-    global geometry_generation
+    global geometry_generation, joint_generation
     geometry_generation = next(_geometry_generation)
+    joint_generation = next(_joint_generation)
+
+
+def _bump_joint_generation():
+    global joint_generation
+    joint_generation = next(_joint_generation)
 
 
 def _frozen(array):
@@ -75,10 +86,7 @@ class BaseJoint:
     """
 
     def __init__(self, name, length, bounds=None, is_final=False):
-        if bounds is None:
-            self.bounds = (-np.inf, np.inf)
-        else:
-            self.bounds = bounds
+        self.bounds = bounds
         self.name = name
         self.length = length
         self.axis_length = length
@@ -90,6 +98,20 @@ class BaseJoint:
         self.mimic_joint = None
         self.mimic_multiplier = 1.0
         self.mimic_offset = 0.0
+
+    @property
+    def bounds(self):
+        """The (lower, upper) limits of the joint value, as a tuple"""
+        return self._bounds
+
+    @bounds.setter
+    def bounds(self, bounds):
+        if bounds is None:
+            self._bounds = (-np.inf, np.inf)
+        else:
+            lower, upper = bounds
+            self._bounds = (lower, upper)
+        _bump_joint_generation()
 
     def __repr__(self):
         return f"{type(self).__name__} name={self.name} bounds={self.bounds}"

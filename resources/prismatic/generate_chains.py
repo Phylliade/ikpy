@@ -6,7 +6,7 @@ prismatic_robot_chain = Chain.from_urdf_file(
     base="baseLink",
     tip="joint_baseLink_childA",
     tip_offset=[0, 1, 0],
-    active_joints_mask=[0, True, 0],
+    joints_mask=[0, True, 0],
     name="prismatic_robot")
 prismatic_robot_chain.to_json_file(force=True)
 print("Saved chain: ", prismatic_robot_chain)
@@ -16,7 +16,7 @@ prismatic_mixed_robot_chain = Chain.from_urdf_file(
     base="base_link",
     tip="arm5",
     tip_offset=[0, 0.18, 0],
-    active_joints_mask=2 * [0] + [True] * 5 + [0],
+    joints_mask=2 * [0] + [True] * 5 + [0],
     name="prismatic_mixed_robot")
 prismatic_mixed_robot_chain.to_json_file(force=True)
 print("Saved chain: ", prismatic_mixed_robot_chain)

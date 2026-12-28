@@ -22,7 +22,7 @@ def simple_chain():
         base="base",
         tip="r_elbow_y",
         tip_offset=[0, 0.18, 0],
-        active_joints_mask=[
+        joints_mask=[
             False, False, False, False, True, True, True, True, False
         ]
     )
@@ -225,7 +225,7 @@ def _poppy_chain():
         base="base",
         tip="r_elbow_y",
         tip_offset=[0, 0.18, 0],
-        active_joints_mask=[0, 0, 0, 0, True, True, True, True, 0],
+        joints_mask=[0, 0, 0, 0, True, True, True, True, 0],
     )
 
 
@@ -268,7 +268,7 @@ class TestAOTCompilation:
             base="base",
             tip="r_elbow_y",
             tip_offset=[0, 0.18, 0],
-            active_joints_mask=[
+            joints_mask=[
                 False, False, False, False, True, True, True, True, False
             ],
             jax_precompile=False
@@ -372,7 +372,7 @@ class TestTrajectoryTracking:
             base="base",
             tip="left_gripper",
             tip_offset=config["last_link_vector"],
-            active_joints_mask=config["active_links_mask"],
+            joints_mask=config["active_links_mask"],
             name=config["name"]
         )
 
@@ -609,7 +609,7 @@ class TestDHJoints:
         ]
         links = [Joint.from_dh(name=f"joint_{i}", d=d, a=a, alpha=alpha, theta=theta, bounds=(-2 * pi, 2 * pi), convention=convention, length=abs(a))
                  for i, (d, a, alpha, theta) in enumerate(table)]
-        return chain.Chain([Joint.origin()] + links, active_joints_mask=[False] + [True] * 5 + [False], name="ur10_" + convention)
+        return chain.Chain([Joint.origin()] + links, joints_mask=[False] + [True] * 5 + [False], name="ur10_" + convention)
 
     def test_fk_matches_numpy(self, dh_chain):
         rng = np.random.default_rng(42)
