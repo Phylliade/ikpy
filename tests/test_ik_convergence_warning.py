@@ -43,6 +43,20 @@ def test_tolerances(arm):
         arm.inverse_kinematics([2, 0, 0], max_position_error=0.1)
 
 
+@pytest.mark.parametrize("unchecked, reported, left_out", [("max_position_error", "orientation error", "position error"),
+                                                           ("max_orientation_error", "position error", "orientation error")])
+def test_an_unchecked_tolerance_is_left_out_of_the_message(arm, unchecked, reported, left_out):
+    # Out of reach, and the Z axis of a planar arm cannot be flipped: both errors are above the default tolerances
+    position, orientation = [5, 0, 0], np.diag([1, -1, -1])
+    with pytest.warns(ikpy.IKConvergenceWarning) as record:
+        arm.inverse_kinematics(position, orientation, "all", **{unchecked: None})
+        arm.inverse_kinematics_trajectory([position], [orientation], "all", **{unchecked: None})
+    messages = [str(w.message) for w in record if issubclass(w.category, ikpy.IKConvergenceWarning)]
+    assert len(messages) == 2
+    for message in messages:
+        assert reported in message and left_out not in message
+
+
 def test_orientation_error_is_an_angle(arm):
     target = np.eye(4)
     target[:3, 3] = [1.2, 0.6, 0]
