@@ -13,7 +13,7 @@ def arm():
         Joint("joint", [0, 0, 0], [0, 0, 0], rotation=[0, 0, 1]),
         Joint("tip", [1, 0, 0], [0, 0, 0], joint_type="fixed"),
     ]
-    return Chain(links, active_joints_mask=[0, True, 0])
+    return Chain(links, joints_mask=[0, True, 0])
 
 
 @pytest.mark.parametrize("optimizer", ["least_squares", "scalar"])

@@ -572,7 +572,7 @@ class TestMJCFIntegration:
             base="base",
             name="ur5e",
             # Origin and base are fixed, 6 revolute joints active, last inactive
-            active_joints_mask=[False, False, True, True, True, True, True, True]
+            joints_mask=[False, False, True, True, True, True, True, True]
         )
 
         print(f"\nUR5e chain has {len(ur5e_chain.joints)} links:")

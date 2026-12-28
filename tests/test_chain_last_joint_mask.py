@@ -27,7 +27,7 @@ def last_link_warnings(caught):
 
 def test_explicit_active_last_link_warns_without_override():
     with pytest.warns(UserWarning, match="The last joint joint_1"):
-        chain = Chain(make_links(), active_joints_mask=[False, True, True])
+        chain = Chain(make_links(), joints_mask=[False, True, True])
     np.testing.assert_array_equal(chain.active_joints_mask, [False, True, True])
 
 
@@ -43,13 +43,13 @@ def test_default_mask_is_silent_and_keeps_last_link_active():
 def test_inactive_last_link_is_silent():
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        Chain(make_links(), active_joints_mask=[False, True, False])
+        Chain(make_links(), joints_mask=[False, True, False])
     assert last_link_warnings(caught) == []
 
 
 def test_fixed_last_link_only_gets_the_fixed_warning():
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        Chain(make_links("fixed"), active_joints_mask=[False, True, True])
+        Chain(make_links("fixed"), joints_mask=[False, True, True])
     assert last_link_warnings(caught) == []
     assert any("is of type 'fixed'" in str(w.message) for w in caught)

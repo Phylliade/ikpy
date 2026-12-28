@@ -49,6 +49,37 @@ def _renamed_argument(old_name, old_value, new_name, new_value, stacklevel=3):
     return old_value
 
 
+def _resolve_joints_mask_argument(joints_mask, active_joints_mask, active_links_mask, stacklevel=3):
+    """Resolve the joints_mask argument and its deprecated former names (active_joints_mask, active_links_mask)"""
+    given = [
+        name for name, value in (
+            ("joints_mask", joints_mask),
+            ("active_joints_mask", active_joints_mask),
+            ("active_links_mask", active_links_mask),
+        )
+        if value is not _NOT_GIVEN and not (name == "joints_mask" and value is None)
+    ]
+    if len(given) > 1:
+        raise TypeError(f"Give only one of {', '.join(given[:-1])} or {given[-1]}")
+    if active_joints_mask is not _NOT_GIVEN:
+        warnings.warn(
+            "The active_joints_mask argument is deprecated since IKPy 5.1 and will be removed in IKPy 6.0: "
+            "use joints_mask instead",
+            DeprecationWarning,
+            stacklevel=stacklevel,
+        )
+        return active_joints_mask
+    if active_links_mask is not _NOT_GIVEN:
+        warnings.warn(
+            "The active_links_mask argument is deprecated since IKPy 5.0 and will be removed in IKPy 6.0: "
+            "use joints_mask instead",
+            DeprecationWarning,
+            stacklevel=stacklevel,
+        )
+        return active_links_mask
+    return joints_mask
+
+
 def _deprecated_name(old_name, new_name):
     warnings.warn(f"Chain.{old_name} is deprecated since IKPy 5.0 and will be removed in IKPy 6.0: use Chain.{new_name} instead",
                   DeprecationWarning, stacklevel=3)
@@ -67,8 +98,8 @@ def _is_bool(value):
     return isinstance(value, (bool, np.bool_))
 
 
-def _parse_joints_mask(active_joints_mask, joints):
-    """Split an active_joints_mask into the active joints and the values of the held ones
+def _parse_joints_mask(joints_mask, joints):
+    """Split a joints_mask into the active joints and the values of the held ones
 
     Returns
     -------
@@ -78,8 +109,15 @@ def _parse_joints_mask(active_joints_mask, joints):
     active = np.zeros(len(joints), dtype=bool)
     fixed_values = np.full(len(joints), np.nan)
     legacy = []
-    for index, value in enumerate(active_joints_mask):
-        if _is_bool(value):
+    for index, value in enumerate(joints_mask):
+        if value is None:
+            if joints[index].mimic_joint is None:
+                raise ValueError(
+                    f"None in joints_mask is only for mimic joints (whose value is derived from another joint), "
+                    f"got None for joint {joints[index].name} (index: {index}). "
+                    f"Give True for an active joint or a number to hold it at that value"
+                )
+        elif _is_bool(value):
             if value:
                 active[index] = True
             else:
@@ -87,11 +125,11 @@ def _parse_joints_mask(active_joints_mask, joints):
         elif isinstance(value, (int, float, np.integer, np.floating)) and np.isfinite(value):
             fixed_values[index] = float(value)
         else:
-            raise ValueError(f"The active_joints_mask takes True for an active joint or a number for a held one, got {value!r} for joint {joints[index].name} (index: {index})")
+            raise ValueError(f"The joints_mask takes True for an active joint, a number for a held one, or None for a mimic joint, got {value!r} for joint {joints[index].name} (index: {index})")
     if not active.any() and not np.isnan(fixed_values).all():
-        raise ValueError(f"The active_joints_mask {list(active_joints_mask)} has no active joint: an active joint is True, a number holds the joint at that value (1 is not True)")
+        raise ValueError(f"The joints_mask {list(joints_mask)} has no active joint: an active joint is True, a number holds the joint at that value (1 is not True)")
     if legacy:
-        warnings.warn(f"False in the active_joints_mask is deprecated (joints {[joints[index].name for index in legacy]}): give the value at which to hold the joint instead, e.g. 0. With False, the value is read from the starting point of the inverse kinematics", FutureWarning, stacklevel=3)
+        warnings.warn(f"False in the joints_mask is deprecated (joints {[joints[index].name for index in legacy]}): give the value at which to hold the joint instead, e.g. 0 (or None for a mimic joint). With False, the value is read from the starting point of the inverse kinematics", FutureWarning, stacklevel=3)
     for index in np.flatnonzero(~np.isnan(fixed_values)):
         lower, upper = joints[index].bounds
         if not lower <= fixed_values[index] <= upper:
@@ -103,8 +141,8 @@ def _is_unbounded_prismatic(joint):
     return joint.joint_type == "prismatic" and not np.all(np.isfinite(joint.bounds))
 
 
-def _default_joints_mask(joints):
-    """The active_joints_mask of a chain created without one: every joint active, except the fixed joints, held at 0,
+def _default_joints_mask(joints, skip_unbounded_warning_for=()):
+    """The joints_mask of a chain created without one: every joint active, except the fixed joints, held at 0,
     and the prismatic joints without a bound, held at 0 clipped to their bounds
 
     Returns
@@ -113,17 +151,66 @@ def _default_joints_mask(joints):
         The boolean mask of the active joints, and the value of every held joint (NaN for the other joints)
     """
     held = np.array([joint.joint_type == "fixed" or _is_unbounded_prismatic(joint) for joint in joints], dtype=bool)
-    unbounded = [joint.name for joint in joints if _is_unbounded_prismatic(joint)]
+    unbounded = [joint.name for index, joint in enumerate(joints)
+                 if _is_unbounded_prismatic(joint) and index not in skip_unbounded_warning_for]
     if unbounded:
         warnings.warn(f"The prismatic joints {unbounded} have no bound on one side or both, so they are held at 0, clipped to their bounds: give them bounds to move them", stacklevel=4)
     values = [float(np.clip(0.0, *joint.bounds)) if _is_unbounded_prismatic(joint) else 0.0 for joint in joints]
     return ~held, np.where(held, values, np.nan)
 
 
+def _expand_joints_mask_dict(mask_dict, joints):
+    """Expand a dict ``{joint_name_or_index: mask_value}`` on top of the default mask of the chain
+
+    Returns
+    -------
+    list, set[int]
+        The full mask list and the set of joint indices explicitly given in `mask_dict`
+    """
+    indices_by_name = {}
+    for index, joint in enumerate(joints):
+        indices_by_name.setdefault(joint.name, []).append(index)
+    n_joints = len(joints)
+    overrides = {}
+    for key, value in mask_dict.items():
+        if isinstance(key, str):
+            matches = indices_by_name.get(key)
+            if not matches:
+                raise ValueError(f"Unknown joint {key!r} in joints_mask. Available joints: {[joint.name for joint in joints]}")
+            if len(matches) > 1:
+                raise ValueError(f"Joint name {key!r} appears at several indices ({matches}) in the chain: use its integer index in joints_mask")
+            index = matches[0]
+        elif isinstance(key, (int, np.integer)) and not _is_bool(key):
+            index = int(key)
+            if index < 0:
+                index += n_joints
+            if not 0 <= index < n_joints:
+                raise IndexError(f"Joint index {key} in joints_mask is out of range for a chain of {n_joints} joints")
+        else:
+            raise TypeError(f"Keys of a joints_mask dict must be joint names (str) or indices (int), got {key!r}")
+        overrides[index] = value
+
+    active, fixed_values = _default_joints_mask(joints, skip_unbounded_warning_for=overrides)
+    mask = [
+        None if joint.mimic_joint is not None else (True if is_active else float(value))
+        for is_active, value, joint in zip(active, fixed_values, joints)
+    ]
+    for index, value in overrides.items():
+        mask[index] = value
+    return mask, set(overrides)
+
+
+def _mask_bytes(mask):
+    """The active mask as immutable bool bytes, avoiding a copy when it is already a bool ndarray"""
+    if type(mask) is np.ndarray and mask.dtype == bool:
+        return mask.tobytes()
+    return np.asarray(mask, dtype=bool).tobytes()
+
+
 def _same_jax_inputs(old, new):
     """Whether a JAX cache built from the inputs ``old`` still matches those of the chain, ``new`` (see
     :meth:`Chain._jax_inputs`): the same coefficient arrays, bounds and active mask. The coefficients are compared by
-    identity, not with ``ikpy.joint.geometry_generation``, which counts the edits of every chain: an edit of another
+    identity, not only with ``ikpy.joint.joint_generation``, which counts the edits of every chain: an edit of another
     chain must not recompile this one"""
     old_coefficients, old_bounds, old_mask = old
     new_coefficients, new_bounds, new_mask = new
@@ -138,13 +225,20 @@ class Chain:
     ----------
     joints: list[ikpy.joint.Joint]
         List of the joints of the chain
-    active_joints_mask: list
-        One element per joint: ``True`` for an active joint, moved by the inverse kinematics, or a number for an
-        inactive joint, held at that value. An active prismatic joint must have finite bounds. Defaults to every
-        joint active, except the fixed joints and the prismatic joints without a bound, held at 0 (clipped to their
-        bounds); the resulting mask is :attr:`joints_mask`, which can be edited and given back.
-        For example ``[0, 0.3, True, True, True, 0]`` moves the joints 2 to 4 and holds the second one at 0.3.
-        ``False`` (an inactive joint whose value is read from the starting point) is deprecated: give the value instead.
+    joints_mask: list or dict
+        Controls which joints are moved by the inverse kinematics and which are held. Can be given either as:
+
+        * a list, one element per joint: ``True`` for an active joint, a number for a held joint (stays at that
+          value), or ``None`` for a mimic joint (value derived from its master);
+        * a dict mapping joint names (or integer indices) to ``True`` or a held value, overriding only those
+          joints on top of the default mask (e.g. ``{"r_shoulder_x": 0.3}``).
+
+        An active prismatic joint must have finite bounds, and an active joint cannot have equal lower and upper
+        bounds. Defaults to every joint active, except the fixed joints and the prismatic joints without a bound
+        (held at 0, clipped to their bounds) and the mimic joints (``None``); the resulting mask is
+        :attr:`joints_mask`, which can be edited and given back.
+        ``False`` (an inactive joint whose value is read from the starting point) is deprecated: give the value
+        instead (or ``None`` for a mimic joint).
     name: str
         The name of the Chain
     urdf_metadata
@@ -156,8 +250,10 @@ class Chain:
         :class:`ikpy.jax_backend.JaxKinematicsCache`
     links: list
         Deprecated since IKPy 5.0, removed in IKPy 6.0: the former name of `joints`
+    active_joints_mask: list
+        Deprecated since IKPy 5.1, removed in IKPy 6.0: the former name of `joints_mask`
     active_links_mask: list
-        Deprecated since IKPy 5.0, removed in IKPy 6.0: the former name of `active_joints_mask`
+        Deprecated since IKPy 5.0, removed in IKPy 6.0: the former name of `joints_mask`
 
     Attributes
     ----------
@@ -174,11 +270,18 @@ class Chain:
         ``multiplier * joints[master_index] + offset``, whatever is given for it. Ordered so that a master comes
         before the joints mimicking it. Empty for a chain without mimic joints
     """
-    def __init__(self, joints=None, active_joints_mask=None, name="chain", urdf_metadata=None, jax_precompile=True, **kwargs):
+    def __init__(self, joints=None, joints_mask=None, name="chain", urdf_metadata=None, jax_precompile=True, **kwargs):
         joints = _renamed_argument("links", kwargs.pop("links", _NOT_GIVEN), "joints", joints)
         if joints is None:
             raise TypeError("Chain() missing the required argument: 'joints'")
-        active_joints_mask = _renamed_argument("active_links_mask", kwargs.pop("active_links_mask", _NOT_GIVEN), "active_joints_mask", active_joints_mask)
+        joints_mask = _resolve_joints_mask_argument(
+            joints_mask,
+            kwargs.pop("active_joints_mask", _NOT_GIVEN),
+            kwargs.pop("active_links_mask", _NOT_GIVEN),
+        )
+        if kwargs:
+            unexpected = ", ".join(repr(key) for key in sorted(kwargs))
+            raise TypeError(f"Chain() got unexpected keyword argument(s): {unexpected}")
         self.name = name
         self.joints = joints
         self._length = sum([joint.length for joint in joints])
@@ -189,29 +292,35 @@ class Chain:
         # Optional argument
         self._urdf_metadata = urdf_metadata
 
-        # JAX backend cache (lazily initialized), and the inputs it was built from (see _jax_inputs)
+        # JAX backend cache (lazily initialized), its inputs (see _jax_inputs) and the joint_generation then
         self._jax_cache = None
         self._jax_cache_inputs = None
+        self._jax_cache_generation = None
         self._jax_precompile = jax_precompile
 
-        # If the active_joints_mask is not given, set it to True for every joint
-        if active_joints_mask is not None:
-            if len(active_joints_mask) != len(self.joints):
-                raise ValueError(f"Your active joints mask length of {len(active_joints_mask)} is different from the number of your joints, which is {len(self.joints)}")
-            self.active_joints_mask, self.fixed_values = _parse_joints_mask(active_joints_mask, self.joints)
+        # Build the boolean active mask and held values
+        explicit_indices = None
+        if isinstance(joints_mask, dict):
+            expanded_mask, explicit_indices = _expand_joints_mask_dict(joints_mask, self.joints)
+            self.active_joints_mask, self.fixed_values = _parse_joints_mask(expanded_mask, self.joints)
+        elif joints_mask is not None:
+            if len(joints_mask) != len(self.joints):
+                raise ValueError(f"Your joints mask length of {len(joints_mask)} is different from the number of your joints, which is {len(self.joints)}")
+            self.active_joints_mask, self.fixed_values = _parse_joints_mask(joints_mask, self.joints)
         else:
             self.active_joints_mask, self.fixed_values = _default_joints_mask(self.joints)
 
         # The last joint is usually the end effector, which is not meant to be an optimization variable. Only warn,
         # without overriding: it can also be a genuine joint, e.g. in a chain without a tip link. As for mimic
         # joints below, the default mask stays silent, and a fixed last joint is already reported by the next check.
-        if active_joints_mask is not None and self.active_joints_mask[-1] and self.joints[-1].joint_type != "fixed":
-            warnings.warn(f"The last joint {self.joints[-1].name} (index: {len(self.joints) - 1}) is set as active in the active_joints_mask. The last joint is usually the end effector, which is not meant to be active: check that this is intended")
+        last_explicit = joints_mask is not None and (explicit_indices is None or (len(self.joints) - 1) in explicit_indices)
+        if last_explicit and self.active_joints_mask[-1] and self.joints[-1].joint_type != "fixed":
+            warnings.warn(f"The last joint {self.joints[-1].name} (index: {len(self.joints) - 1}) is set as active in the joints_mask. The last joint is usually the end effector, which is not meant to be active: check that this is intended")
 
         # Check that none of the active joints are fixed
         for joint_index, (joint_active, joint) in enumerate(zip(self.active_joints_mask, self.joints)):
             if joint.joint_type == "fixed" and joint_active:
-                warnings.warn(f"Joint {joint.name} (index: {joint_index}) is of type 'fixed' but set as active in the active_joints_mask. In practice, this fixed joint doesn't provide any transformation so is as it were inactive")
+                warnings.warn(f"Joint {joint.name} (index: {joint_index}) is of type 'fixed' but set as active in the joints_mask. In practice, this fixed joint doesn't provide any transformation so is as it were inactive")
 
         # Mimic joints are dependent: a mimicking joint is not a degree of freedom of the robot, its value is
         # derived from its master joint (see _resolve_mimic_dependencies). So it is never active, i.e. never an
@@ -220,11 +329,11 @@ class Chain:
         self.mimic_dependencies, orphan_mimics = self._resolve_mimic_dependencies()
         for index in [dependency[0] for dependency in self.mimic_dependencies] + orphan_mimics:
             if self.active_joints_mask[index]:
-                if active_joints_mask is not None:
-                    warnings.warn(f"Joint {self.joints[index].name} (index: {index}) mimics joint {self.joints[index].mimic_joint} but is set as active in the active_joints_mask: a mimicking joint is never active, its value is derived from its master joint. Overriding and setting to False")
+                if joints_mask is not None and (explicit_indices is None or index in explicit_indices):
+                    warnings.warn(f"Joint {self.joints[index].name} (index: {index}) mimics joint {self.joints[index].mimic_joint} but is set as active in the joints_mask: a mimicking joint is never active, its value is derived from its master joint. Overriding and setting to None")
                 self.active_joints_mask[index] = False
             elif not np.isnan(self.fixed_values[index]):
-                warnings.warn(f"Joint {self.joints[index].name} (index: {index}) mimics joint {self.joints[index].mimic_joint} but is held at {self.fixed_values[index]} in the active_joints_mask: a mimicking joint takes the value derived from its master joint. Ignoring the given value")
+                warnings.warn(f"Joint {self.joints[index].name} (index: {index}) mimics joint {self.joints[index].mimic_joint} but is held at {self.fixed_values[index]} in the joints_mask: a mimicking joint takes the value derived from its master joint. Ignoring the given value")
                 self.fixed_values[index] = np.nan
         self._tighten_mimic_master_bounds()
 
@@ -233,7 +342,10 @@ class Chain:
         # range to draw starting points from. Checked after the bounds of the mimic masters are tightened.
         unbounded = [joint.name for joint, active in zip(self.joints, self.active_joints_mask) if active and _is_unbounded_prismatic(joint)]
         if unbounded:
-            raise ValueError(f"The prismatic joints {unbounded} are active without a bound on one side or both: give them bounds, or hold them in the active_joints_mask with a number, e.g. 0")
+            raise ValueError(f"The prismatic joints {unbounded} are active without a bound on one side or both: give them bounds, or hold them in the joints_mask with a number, e.g. 0")
+
+        # An active joint whose lower and upper bounds are equal cannot move: hold it in joints_mask instead.
+        ik.check_active_bounds(self)
 
     def _resolve_mimic_dependencies(self):
         """Resolve the mimic relations of the chain's joints
@@ -346,22 +458,32 @@ class Chain:
         if not JAX_AVAILABLE:
             raise ImportError("JAX is not installed. Install it with: pip install jax jaxlib")
 
-        inputs = self._jax_inputs()
+        generation = joint_lib.joint_generation
+        mask_bytes = _mask_bytes(self.active_joints_mask)
+        if (self._jax_cache is not None
+                and self._jax_cache_generation == generation
+                and self._jax_cache_inputs[2] == mask_bytes
+                and len(self._jax_cache_inputs[0]) == len(self.joints)):
+            return self._jax_cache
+
+        inputs = self._jax_inputs(mask_bytes)
         if self._jax_cache is None or not _same_jax_inputs(self._jax_cache_inputs, inputs):
             cache = jax_backend.JaxKinematicsCache(self, precompile=self._jax_precompile)
             # Recorded once the cache is built, so that a failed build is tried again on the next use
             self._jax_cache, self._jax_cache_inputs = cache, inputs
+        self._jax_cache_generation = generation
 
         return self._jax_cache
 
-    def _jax_inputs(self):
-        """What the JAX cache copies from the chain, read on every use of :attr:`jax_cache`: the coefficients of the
-        joints, their bounds and the active mask. The coefficients are the arrays of
-        :attr:`ikpy.joint.Joint.coefficients`, which a change of geometry replaces, so they are compared by identity."""
+    def _jax_inputs(self, mask_bytes=None):
+        """What the JAX cache copies from the chain: the coefficients of the joints, their bounds and the active mask.
+        Checked only when ``ikpy.joint.joint_generation`` or the active mask changed since the last use. The
+        coefficients are the arrays of :attr:`ikpy.joint.Joint.coefficients`, which a change of geometry replaces, so
+        they are compared by identity."""
         coefficients = [joint.coefficients if isinstance(joint, joint_lib.Joint) else None for joint in self.joints]
         # As bytes, so that a NaN bound equals itself
         bounds = [np.asarray(joint.bounds, dtype=float).tobytes() for joint in self.joints]
-        return coefficients, bounds, np.asarray(self.active_joints_mask, dtype=bool).tobytes()
+        return coefficients, bounds, _mask_bytes(self.active_joints_mask) if mask_bytes is None else mask_bytes
 
     def forward_kinematics(self, joints: list, full_kinematics=False, backend: str = "numpy"):
         """Returns the transformation matrix of the forward kinematics
@@ -585,19 +707,24 @@ class Chain:
 
     @property
     def joints_mask(self):
-        """The active_joints_mask of the chain, in the form given to the constructor
+        """The mask of the chain, in the form given to the constructor
 
-        True for an active joint, the value of a held joint, or False for the deprecated inactive joints that read
-        their value from the starting point.
+        ``True`` for an active joint, a number for a held joint, ``None`` for a mimic joint (whose value is derived
+        from its master), or ``False`` for the deprecated inactive joints that read their value from the starting
+        point.
 
-        To change it, edit it and create the chain again with it::
+        To change it, edit it and create the chain again with it (or pass a dict with only the joints to override)::
 
             mask = chain.joints_mask
             mask[4] = 0
-            chain = Chain.from_urdf_file(urdf_file, active_joints_mask=mask)
+            chain = Chain.from_urdf_file(urdf_file, joints_mask=mask)
         """
-        return [True if active else (False if np.isnan(value) else float(value))
-                for active, value in zip(self.active_joints_mask, self.fixed_values)]
+        return [
+            True if active else (
+                float(value) if not np.isnan(value) else (None if joint.mimic_joint is not None else False)
+            )
+            for active, value, joint in zip(self.active_joints_mask, self.fixed_values, self.joints)
+        ]
 
     def _parse_starts(self, starts, name="initial_position"):
         """Read one configuration or several, mirroring the active_joints_mask
@@ -730,6 +857,7 @@ class Chain:
         target = np.array(target)
         if target.shape != (4, 4):
             raise ValueError("Your target must be a 4x4 transformation matrix")
+        ik.check_active_bounds(self)
         ik.take_joint_motion_weight(kwargs)
         starts = np.atleast_2d(self._resolve_initial_position(initial_position))
         if len(starts) > 1 and kwargs.get("joint_motion_weight") is not None:
@@ -926,6 +1054,7 @@ class Chain:
         target = np.array(target)
         if target.shape != (4, 4):
             raise ValueError("Your target must be a 4x4 transformation matrix")
+        ik.check_active_bounds(self)
 
         starts = self._resolve_initial_position(initial_position)
         if starts.ndim == 2:
@@ -1026,10 +1155,13 @@ class Chain:
 
         # Get the different attributes
         urdf_file = os.path.join(chain_basedir, chain_config["urdf_file"])
-        # Files written before IKPy 5.0 name it active_links_mask: this is our own format, it keeps loading silently
-        active_joints_mask = chain_config.get("active_joints_mask", chain_config.get("active_links_mask"))
-        if active_joints_mask == "":
-            active_joints_mask = None
+        # Files written before IKPy 5.1 name it active_joints_mask (or active_links_mask before 5.0): keep loading silently
+        joints_mask = chain_config.get(
+            "joints_mask",
+            chain_config.get("active_joints_mask", chain_config.get("active_links_mask")),
+        )
+        if joints_mask == "":
+            joints_mask = None
         name = chain_config["name"]
 
         if "base" in chain_config or "tip" in chain_config:
@@ -1039,7 +1171,7 @@ class Chain:
                 base=chain_config.get("base"),
                 tip=chain_config.get("tip"),
                 tip_offset=chain_config.get("tip_offset"),
-                active_joints_mask=active_joints_mask,
+                joints_mask=joints_mask,
                 name=name
             )
 
@@ -1058,7 +1190,7 @@ class Chain:
             base=base,
             tip=tip,
             tip_offset=tip_offset,
-            active_joints_mask=active_joints_mask,
+            joints_mask=joints_mask,
             name=name
         )
 
@@ -1084,7 +1216,7 @@ class Chain:
             "tip": metadata.get("tip"),
             "tip_offset": None if tip_offset is None else [float(x) for x in tip_offset],
             "urdf_file": os.path.basename(metadata["urdf_file"]),
-            "active_joints_mask": self.joints_mask,
+            "joints_mask": self.joints_mask,
             "name": self.name,
             "version": "v2"
         }
@@ -1099,7 +1231,7 @@ class Chain:
         return self._json_path
 
     @classmethod
-    def from_urdf_file(cls, urdf_file, *, base=None, tip=None, tip_offset=None, active_joints_mask=None, name="chain", symbolic=_NOT_GIVEN, jax_precompile=True, active_links_mask=_NOT_GIVEN):
+    def from_urdf_file(cls, urdf_file, *, base=None, tip=None, tip_offset=None, joints_mask=None, name="chain", symbolic=_NOT_GIVEN, jax_precompile=True, active_joints_mask=_NOT_GIVEN, active_links_mask=_NOT_GIVEN):
         """Creates a chain from an URDF file
 
         A URDF describes a tree of links connected by joints; the chain is the path from `base` to `tip`, which
@@ -1121,15 +1253,17 @@ class Chain:
         tip_offset: numpy.array
             Optional : a translation added at the end of the chain, in the frame of its last joint, as a fixed
             joint named ``last_joint``. Typically the tool center point.
-        active_joints_mask: list
-            One element per joint of the chain, the origin joint included: True for an active joint, or the value
-            of a held joint, see :class:`Chain`
+        joints_mask: list or dict
+            One element per joint of the chain (the origin joint included), or a dict mapping joint names or
+            indices to ``True`` or a held value, see :class:`Chain`
         name: str
             The name of the Chain
         symbolic: bool
             Deprecated and ignored since IKPy 5.0: the kinematics are always precomputed, without sympy
+        active_joints_mask: list
+            Deprecated since IKPy 5.1, removed in IKPy 6.0: the former name of `joints_mask`
         active_links_mask: list
-            Deprecated since IKPy 5.0, removed in IKPy 6.0: the former name of `active_joints_mask`
+            Deprecated since IKPy 5.0, removed in IKPy 6.0: the former name of `joints_mask`
         jax_precompile: bool
             If True (default), the forward kinematics of the JAX backend are compiled when the backend is first
             used, if False on their first call. The inverse kinematics are compiled on their first call, for each
@@ -1146,7 +1280,7 @@ class Chain:
         Each URDF joint of the path becomes a :class:`ikpy.joint.Joint` of the chain, after the origin joint
         :meth:`ikpy.joint.Joint.origin`. The URDF links only serve to find the path: they are thrown away when parsing
         """
-        active_joints_mask = _renamed_argument("active_links_mask", active_links_mask, "active_joints_mask", active_joints_mask)
+        joints_mask = _resolve_joints_mask_argument(joints_mask, active_joints_mask, active_links_mask)
         joints = URDF.get_urdf_parameters(urdf_file, base=base, tip=tip, tip_offset=tip_offset, symbolic=_symbolic_argument(symbolic))
         urdf_metadata = {
             "base": base,
@@ -1156,7 +1290,7 @@ class Chain:
         }
 
         # Add an origin joint at the beginning
-        chain = cls([joint_lib.Joint.origin()] + joints, active_joints_mask=active_joints_mask, name=name, urdf_metadata=urdf_metadata, jax_precompile=jax_precompile)
+        chain = cls([joint_lib.Joint.origin()] + joints, joints_mask=joints_mask, name=name, urdf_metadata=urdf_metadata, jax_precompile=jax_precompile)
 
         # Save some useful metadata
         # FIXME: We have attributes specific to objects created in this style, not great...
@@ -1177,7 +1311,7 @@ class Chain:
         return np.compress(self.active_joints_mask, joints, axis=0)
 
     @classmethod
-    def from_mjcf_file(cls, mjcf_file, *, base=None, tip=None, tip_offset=None, active_joints_mask=None, name="chain", symbolic=_NOT_GIVEN, active_links_mask=_NOT_GIVEN):
+    def from_mjcf_file(cls, mjcf_file, *, base=None, tip=None, tip_offset=None, joints_mask=None, name="chain", symbolic=_NOT_GIVEN, active_joints_mask=_NOT_GIVEN, active_links_mask=_NOT_GIVEN):
         """Creates a chain from a MuJoCo MJCF file
 
         MJCF nests bodies inside each other; the chain is the path from the `base` body to the `tip` body.
@@ -1195,15 +1329,17 @@ class Chain:
         tip_offset: numpy.array
             Optional: a translation added at the end of the chain, in the frame of its last joint (the
             end-effector offset)
-        active_joints_mask: list
-            One element per joint of the chain, the origin joint included: True for an active joint, or the value
-            of a held joint, see :class:`Chain`
+        joints_mask: list or dict
+            One element per joint of the chain (the origin joint included), or a dict mapping joint names or
+            indices to ``True`` or a held value, see :class:`Chain`
         name: str
             The name of the Chain
         symbolic: bool
             Deprecated and ignored since IKPy 5.0: the kinematics are always precomputed, without sympy
+        active_joints_mask: list
+            Deprecated since IKPy 5.1, removed in IKPy 6.0: the former name of `joints_mask`
         active_links_mask: list
-            Deprecated since IKPy 5.0, removed in IKPy 6.0: the former name of `active_joints_mask`
+            Deprecated since IKPy 5.0, removed in IKPy 6.0: the former name of `joints_mask`
 
         Returns
         -------
@@ -1216,7 +1352,7 @@ class Chain:
         >>> chain = Chain.from_mjcf_file("ur5e.xml", base="base", tip="wrist_3_link")
         >>> chain.forward_kinematics([0] * len(chain.joints))
         """
-        active_joints_mask = _renamed_argument("active_links_mask", active_links_mask, "active_joints_mask", active_joints_mask)
+        joints_mask = _resolve_joints_mask_argument(joints_mask, active_joints_mask, active_links_mask)
         joints = MJCF.get_mjcf_parameters(mjcf_file, base=base, tip=tip, tip_offset=tip_offset, symbolic=_symbolic_argument(symbolic))
         mjcf_metadata = {
             "base": base,
@@ -1225,7 +1361,7 @@ class Chain:
             "mjcf_file": mjcf_file
         }
         # Add an origin joint at the beginning
-        chain = cls([joint_lib.Joint.origin()] + joints, active_joints_mask=active_joints_mask, name=name, urdf_metadata=mjcf_metadata)
+        chain = cls([joint_lib.Joint.origin()] + joints, joints_mask=joints_mask, name=name, urdf_metadata=mjcf_metadata)
 
         # Save some useful metadata
         chain.mjcf_file = mjcf_file
@@ -1235,7 +1371,7 @@ class Chain:
         return chain
 
     @classmethod
-    def from_bvh_file(cls, bvh_file, *, base=None, tip=None, tip_offset=None, active_joints_mask=None, name="chain", symbolic=_NOT_GIVEN, scale=1.0, active_links_mask=_NOT_GIVEN):
+    def from_bvh_file(cls, bvh_file, *, base=None, tip=None, tip_offset=None, joints_mask=None, name="chain", symbolic=_NOT_GIVEN, scale=1.0, active_joints_mask=_NOT_GIVEN, active_links_mask=_NOT_GIVEN):
         """Creates a chain from a BVH (Biovision Hierarchy) motion capture file
 
         Each channel of a BVH joint becomes a joint of the chain, named ``<joint>_<channel>`` (for example
@@ -1254,12 +1390,14 @@ class Chain:
         tip_offset: numpy.array
             Optional: the translation of the tip of the chain, in the frame of its last joint. Defaults to the
             ``End Site`` of the last joint when it has one.
+        joints_mask: list or dict
+            One element per joint of the chain (the origin joint included), or a dict mapping joint names or
+            indices to ``True`` or a held value, see :class:`Chain`. Note that the position channels of the root
+            (``Hips_Xposition``...) are prismatic joints: you may want to hold them for the inverse kinematics.
         active_joints_mask: list
-            One element per joint of the chain, the origin joint included: True for an active joint, or the value
-            of a held joint, see :class:`Chain`. Note that the position channels of the root (``Hips_Xposition``...)
-            are prismatic joints: you may want to hold them for the inverse kinematics.
+            Deprecated since IKPy 5.1, removed in IKPy 6.0: the former name of `joints_mask`
         active_links_mask: list
-            Deprecated since IKPy 5.0, removed in IKPy 6.0: the former name of `active_joints_mask`
+            Deprecated since IKPy 5.0, removed in IKPy 6.0: the former name of `joints_mask`
         name: str
             The name of the Chain
         symbolic: bool
@@ -1281,7 +1419,7 @@ class Chain:
         >>> trajectory, frame_time = BVH.get_bvh_motion("walk.bvh", base="Hips", tip="LeftHand", scale=0.01)
         >>> hand_frames = [chain.forward_kinematics(joints) for joints in trajectory]
         """
-        active_joints_mask = _renamed_argument("active_links_mask", active_links_mask, "active_joints_mask", active_joints_mask)
+        joints_mask = _resolve_joints_mask_argument(joints_mask, active_joints_mask, active_links_mask)
         joints = BVH.get_bvh_parameters(bvh_file, base=base, tip=tip, tip_offset=tip_offset, symbolic=_symbolic_argument(symbolic), scale=scale)
         bvh_metadata = {
             "base": base,
@@ -1290,7 +1428,7 @@ class Chain:
             "bvh_file": bvh_file,
             "scale": scale
         }
-        chain = cls([joint_lib.Joint.origin()] + joints, active_joints_mask=active_joints_mask, name=name, urdf_metadata=bvh_metadata)
+        chain = cls([joint_lib.Joint.origin()] + joints, joints_mask=joints_mask, name=name, urdf_metadata=bvh_metadata)
 
         # Save some useful metadata
         chain.bvh_file = bvh_file
@@ -1303,4 +1441,4 @@ class Chain:
     @classmethod
     def concat(cls, chain1, chain2):
         """Concatenate two chains"""
-        return cls(joints=chain1.joints + chain2.joints, active_joints_mask=chain1.joints_mask + chain2.joints_mask)
+        return cls(joints=chain1.joints + chain2.joints, joints_mask=chain1.joints_mask + chain2.joints_mask)

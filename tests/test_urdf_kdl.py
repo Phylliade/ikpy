@@ -144,8 +144,24 @@ def test_mimic_joints_are_not_active(tmp_path):
     assert [dep[0] for dep in my_chain.mimic_dependencies] == [2, 3]
     # Asking explicitly for a mimicking joint to be active is overridden, with a warning
     with pytest.warns(UserWarning, match="mimics joint joint1 but is set as active"):
-        my_chain = _mimic_chain(tmp_path, active_joints_mask=[True, True, True, False])
+        my_chain = _mimic_chain(tmp_path, joints_mask=[True, True, True, None])
     assert list(my_chain.active_joints_mask) == [True, True, False, False]
+
+
+def test_the_joints_mask_of_a_mimic_chain_uses_none_and_round_trips_without_warning(tmp_path):
+    my_chain = _mimic_chain(tmp_path)
+    assert my_chain.joints_mask == [0.0, True, None, None]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        again = _mimic_chain(tmp_path, joints_mask=my_chain.joints_mask)
+        loaded = chain.Chain.from_json_file(my_chain.to_json_file())
+        concatenated = chain.Chain.concat(my_chain, my_chain)
+        by_dict = _mimic_chain(tmp_path, joints_mask={"Base link": 0.0})
+    assert again.joints_mask == loaded.joints_mask == by_dict.joints_mask == my_chain.joints_mask
+    assert concatenated.joints_mask == my_chain.joints_mask + my_chain.joints_mask
+    # False remains uniformly deprecated, even for mimic joints
+    with pytest.warns(FutureWarning, match="False in the joints_mask is deprecated"):
+        _mimic_chain(tmp_path, joints_mask=[0.0, True, False, False])
 
 
 def test_mimic_values_are_derived_in_forward_kinematics(tmp_path):

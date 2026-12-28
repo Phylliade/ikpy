@@ -120,30 +120,43 @@ Sometimes you want some joints to appear in your chain, but not to be moved by t
 example, the arm chain of a humanoid could begin at the hip and go through the shoulder down to the hand,
 while only the arm itself should move: the joints before the shoulder are held.
 
-This is what the ``active_joints_mask`` does. It takes one element per joint:
+This is what ``joints_mask`` does. It can be given in two forms:
 
-* ``True`` for an active joint, moved by the inverse kinematics;
-* a number for a held joint, which stays at that value.
+* as a **dict** mapping joint names (or integer indices) to ``True`` or a held value, overriding only those
+  joints on top of the default mask:
+
+  .. code-block:: python
+
+     chain = Chain.from_urdf_file("robot.urdf", base="base", tip="hand", joints_mask={"r_shoulder_x": 0.3})
+
+* as a **list**, with one element per joint:
+
+  * ``True`` for an active joint, moved by the inverse kinematics;
+  * a number for a held joint, which stays at that value;
+  * ``None`` for a mimic joint (whose value is derived from its master, see :ref:`ug-mimic-joints`).
 
 For the robot above, to move Joint 1 and Joint 2:
 
 .. code-block:: python
 
-   chain = Chain([origin_joint, joint1, joint2, end_joint], active_joints_mask=[0, True, True, 0])
+   chain = Chain([origin_joint, joint1, joint2, end_joint], joints_mask=[0, True, True, 0])
 
 The origin and the end joint move nothing, so they are held (at 0). To also hold the third joint, Joint 2,
-give its value instead of ``True``: with ``active_joints_mask=[0, True, 0, 0]``, Joint 2 stays at 0 and the
+give its value instead of ``True``: with ``joints_mask=[0, True, 0, 0]``, Joint 2 stays at 0 and the
 inverse kinematics only move Joint 1:
 
 .. image:: https://raw.githubusercontent.com/Phylliade/ikpy/master/tutorials/assets/link-mask.png
    :alt: The third joint of the chain is held
 
 The constructor and every importer (``from_urdf_file``, ``from_mjcf_file``, ``from_bvh_file``) take the
-``active_joints_mask`` argument.
+``joints_mask`` argument (its former name ``active_joints_mask`` is deprecated since IKPy 5.1;
+:attr:`~ikpy.chain.Chain.active_joints_mask` remains the boolean NumPy array of active joints).
 
-Without a mask, every joint is active, except the fixed joints, held at 0, and the prismatic joints without a
-bound, held at 0 clipped to their bounds (an active prismatic joint must have finite bounds). The mask of a
-chain is available as :attr:`~ikpy.chain.Chain.joints_mask`, to edit and give back:
+Without a mask, every joint is active, except the fixed joints, held at 0, the prismatic joints without a
+bound, held at 0 clipped to their bounds (an active prismatic joint must have finite bounds), and the mimic
+joints (``None``). An active joint cannot have equal lower and upper bounds: hold it at that value in
+``joints_mask`` instead. The mask of a chain is available as :attr:`~ikpy.chain.Chain.joints_mask`, to edit
+and give back:
 
 .. code-block:: python
 
@@ -151,14 +164,14 @@ chain is available as :attr:`~ikpy.chain.Chain.joints_mask`, to edit and give ba
    chain = Chain.from_bvh_file("capture.bvh", base="Hips", tip="LFingers")
    mask = chain.joints_mask  # the position of the hips is held
    mask[4] = 0               # hold one more joint
-   chain = Chain.from_bvh_file("capture.bvh", base="Hips", tip="LFingers", active_joints_mask=mask)
+   chain = Chain.from_bvh_file("capture.bvh", base="Hips", tip="LFingers", joints_mask=mask)
 
 A configuration given as ``initial_position`` to the inverse kinematics mirrors the mask: a starting value
 for each active joint, and for each held joint either ``False`` or the value of the mask:
 
 .. code-block:: python
 
-   chain = Chain.from_urdf_file("robot.urdf", active_joints_mask=[0, 0.3, True, True, True, 0])
+   chain = Chain.from_urdf_file("robot.urdf", joints_mask=[0, 0.3, True, True, True, 0])
    joints = chain.inverse_kinematics(target_position, initial_position=[False, False, 0.1, 0.5, -0.2, False])
 
 So a previous solution, or any configuration returned by IKPy, can be given back as it is: its held joints
@@ -167,9 +180,9 @@ replaced by the value of the mask, with a warning.
 
 .. note::
 
-   ``False`` in the ``active_joints_mask`` (an inactive joint reading its value from the starting point) is
-   deprecated since IKPy 4.5 and emits a ``FutureWarning``: give the value at which to hold the joint instead.
-   The last joint is usually the end effector: setting it active emits a warning.
+   ``False`` in ``joints_mask`` (an inactive joint reading its value from the starting point) is deprecated
+   since IKPy 4.5 and emits a ``FutureWarning``: give the value at which to hold the joint instead, or
+   ``None`` for a mimic joint. The last joint is usually the end effector: setting it active emits a warning.
 
 .. _ug-mimic-joints:
 

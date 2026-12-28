@@ -26,13 +26,13 @@ def arm(mask, bounds=(-2, 2)):
              Joint(name="wrist", origin_translation=[0, 0, 0.5], origin_orientation=[0, 0, 0],
                       rotation=[0, 1, 0], bounds=bounds, use_symbolic_matrix=False),
              link("tip", joint_type="fixed")]
-    return Chain(links, active_joints_mask=mask)
+    return Chain(links, joints_mask=mask)
 
 
 def single_joint(joint_type, bounds):
     return Chain([Joint.origin(), link("joint", joint_type=joint_type, bounds=bounds,
                                      axis=(1, 0, 0) if joint_type == "prismatic" else (0, 0, 1)),
-                  link("tip", joint_type="fixed")], active_joints_mask=[0, True, 0])
+                  link("tip", joint_type="fixed")], joints_mask=[0, True, 0])
 
 
 MASK = [0, 0.3, True, True, True, 0]
@@ -163,7 +163,7 @@ def test_the_default_mask_holds_the_fixed_and_the_unbounded_prismatic_links():
     assert chain.joints_mask == [0.0, 10.0, True, True, 0.0]
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        Chain(links, active_joints_mask=chain.joints_mask)
+        Chain(links, joints_mask=chain.joints_mask)
         assert Chain(links[2:4]).joints_mask == [True, True]
 
 
@@ -184,7 +184,7 @@ def test_sampling_is_reproducible_and_keeps_the_held_values():
 
 def test_a_held_prismatic_link_without_a_bound_does_not_prevent_drawing():
     chain = Chain([Joint.origin(), link("slide", joint_type="prismatic", bounds=(10, np.inf), axis=(1, 0, 0)),
-                   link("turn", bounds=None), link("tip", joint_type="fixed")], active_joints_mask=[0, 11.0, True, 0])
+                   link("turn", bounds=None), link("tip", joint_type="fixed")], joints_mask=[0, 11.0, True, 0])
     samples = chain.sample_initial_positions(5, seed=0)
     np.testing.assert_array_equal(samples[:, 1], 11.0)
 
@@ -196,3 +196,47 @@ def test_around_and_radius_are_deprecated_and_stay_in_the_bounds():
     assert np.all((10 <= samples[:, 1]) & (samples[:, 1] <= 11))
     with pytest.warns(FutureWarning, match="deprecated"):
         chain._resolve_initial_position({"n": 2, "around": [0, 0, 0]})
+
+
+def test_joints_mask_dict_by_name_and_index():
+    by_name = arm({"base": 0.3})
+    by_index = arm({1: 0.3})
+    by_neg_index = arm({-5: 0.3})
+    expected = [0.0, 0.3, True, True, True, 0.0]
+    assert by_name.joints_mask == by_index.joints_mask == by_neg_index.joints_mask == expected
+    # Empty dict matches the default mask
+    assert arm({}).joints_mask == [0.0, True, True, True, True, 0.0]
+    # Holding an unbounded prismatic joint via dict silences the unbounded warning
+    links = [Joint.origin(), link("slide", joint_type="prismatic", bounds=(10, np.inf), axis=(1, 0, 0)),
+             link("turn", bounds=(-2, 2)), link("tip", joint_type="fixed")]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        held = Chain(links, joints_mask={"slide": 12.0})
+    assert held.joints_mask == [0.0, 12.0, True, 0.0]
+    # A dict that does not mention a non-fixed last joint stays silent about it
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        no_tip = Chain([Joint.origin(), link("j1", bounds=(-2, 2)), link("j2", bounds=(-2, 2))],
+                       joints_mask={"j1": 0.2})
+    assert no_tip.joints_mask == [0.0, 0.2, True]
+
+
+def test_joints_mask_dict_errors():
+    with pytest.raises(ValueError, match="Unknown joint 'nope'"):
+        arm({"nope": 0})
+    with pytest.raises(IndexError, match="out of range"):
+        arm({99: 0})
+    with pytest.raises(TypeError, match="Keys of a joints_mask dict"):
+        arm({True: 0})
+    # Duplicate joint names require integer index
+    dup = [Joint.origin(), link("j", bounds=(-2, 2)), link("j", bounds=(-2, 2)), link("tip", joint_type="fixed")]
+    with pytest.raises(ValueError, match="appears at several indices"):
+        Chain(dup, joints_mask={"j": 0.1})
+    assert Chain(dup, joints_mask={2: 0.1}).joints_mask == [0.0, True, 0.1, 0.0]
+
+
+def test_none_in_joints_mask_is_only_for_mimic_joints():
+    with pytest.raises(ValueError, match="None in joints_mask is only for mimic joints"):
+        arm([0, None, True, True, True, 0])
+    with pytest.raises(ValueError, match="None in joints_mask is only for mimic joints"):
+        arm({"base": None})

@@ -17,7 +17,7 @@ def test_chain():
         base="base",
         tip="r_elbow_y",
         tip_offset=[0, 0.18, 0],
-        active_joints_mask=[
+        joints_mask=[
             False, False, False, False, True, True, True, True, True
         ])
     torso_left_arm = chain.Chain.from_urdf_file(
@@ -25,7 +25,7 @@ def test_chain():
         base="base",
         tip="l_elbow_y",
         tip_offset=[0, 0.18, 0],
-        active_joints_mask=[
+        joints_mask=[
             False, False, False, False, True, True, True, True, True
         ])
 
@@ -62,7 +62,7 @@ def test_ik_optimization(torso_right_arm):
     # Objectives
     target = [0.1, -0.2, 0.1]
     # The torso is held at 1, the arm starts at 1 too, but for its second joint
-    torso_right_arm = chain.Chain(torso_right_arm.joints, active_joints_mask=[1, 1, 1, 1, True, True, True, True, True])
+    torso_right_arm = chain.Chain(torso_right_arm.joints, joints_mask=[1, 1, 1, 1, True, True, True, True, True])
     joints = [False] * 4 + [1] * (len(torso_right_arm.joints) - 4)
     joints[-4] = 0
     frame_target = np.eye(4)

@@ -17,7 +17,7 @@ def test_urdf_chain(resources_path, interactive):
         base="base",
         tip="r_elbow_y",
         tip_offset=[0, 0.18, 0],
-        active_joints_mask=[
+        joints_mask=[
             False, False, False, False, True, True, True, True, True
         ])
 

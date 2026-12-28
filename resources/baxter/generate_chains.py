@@ -11,7 +11,7 @@ for side in ("left", "right"):
         base="base",
         tip=f"{side}_endpoint",
         tip_offset=[0, 0.18, 0],
-        active_joints_mask=3 * [0] + 7 * [True] + 4 * [0],
+        joints_mask=3 * [0] + 7 * [True] + 4 * [0],
         name=f"baxter_{side}_arm").to_json_file(force=True)
 
 Chain.from_urdf_file(
@@ -19,7 +19,7 @@ Chain.from_urdf_file(
     base="base",
     tip="display_joint",
     tip_offset=[0, 0.18, 0],
-    active_joints_mask=[0, 0, True, 0, 0, 0],
+    joints_mask=[0, 0, True, 0, 0, 0],
     name="baxter_head").to_json_file(force=True)
 
 Chain.from_urdf_file(

@@ -257,6 +257,18 @@ def sample_initial_positions(chain, n_samples, seed=None, around=None, radius=No
     return samples
 
 
+def check_active_bounds(chain):
+    """Refuse active joints whose lower and upper bounds are equal: they should be held in joints_mask instead"""
+    equal = [(joint.name, joint.bounds[0]) for joint, active in zip(chain.joints, chain.active_joints_mask)
+             if active and joint.bounds[0] == joint.bounds[1]]
+    if equal:
+        details = ", ".join(f"{name} ({value:g})" for name, value in equal)
+        raise ValueError(
+            f"The active joints {details} have equal lower and upper bounds: "
+            f"hold them at that value in joints_mask instead, or widen their bounds"
+        )
+
+
 def strictly_inside_bounds(x0, bounds, margin=1e-3):
     """Return a starting point strictly inside the bounds, for the trust-region optimizers of SciPy
 
@@ -428,6 +440,7 @@ def inverse_kinematic_optimization(chain, target_frame, starting_nodes_angles, r
         optimize_total_jacobian = optimize_jacobian
 
     # Compute bounds
+    check_active_bounds(chain)
     real_bounds = [joint.bounds for joint in chain.joints]
     # real_bounds = real_bounds[chain.first_active_joint:]
     real_bounds = chain.active_from_full(real_bounds)

@@ -12,7 +12,7 @@ for side, letter in (("left", "L"), ("right", "R")):
         tip=f"{letter}Hand",
         tip_offset=[0, 0, 0],
         # The hand is held at the lower bound of its opening (0.02, 0.98)
-        active_joints_mask=2 * [0] + 4 * [True] + [0, 0.02, 0],
+        joints_mask=2 * [0] + 4 * [True] + [0, 0.02, 0],
         name=f"pepper_{side}_arm").to_json_file(force=True)
 
 Chain.from_urdf_file(
@@ -20,7 +20,7 @@ Chain.from_urdf_file(
     base="base_link",
     tip="CameraTop_optical_frame_fixedjoint",
     tip_offset=[0, 0, 0],
-    active_joints_mask=[0, 0, True, True, 0, 0, 0],
+    joints_mask=[0, 0, True, True, 0, 0, 0],
     name="pepper_head").to_json_file(force=True)
 
 Chain.from_urdf_file(
@@ -28,5 +28,5 @@ Chain.from_urdf_file(
     base="base_link",
     tip="base_footprint_joint",
     tip_offset=[0, 0, 0],
-    active_joints_mask=[0, 0, True, True, True, 0, 0],
+    joints_mask=[0, 0, True, True, True, 0, 0],
     name="pepper_legs").to_json_file(force=True)

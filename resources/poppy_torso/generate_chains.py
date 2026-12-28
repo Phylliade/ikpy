@@ -8,7 +8,7 @@ def get_torso_arm(side):
         base="base",
         tip=f"{side[0]}_elbow_y",
         tip_offset=[0, 0.18, 0],
-        active_joints_mask=[0, 0, 0, 0, True, True, True, True, True],
+        joints_mask=[0, 0, 0, 0, True, True, True, True, True],
         name=f"poppy_torso_{side}_arm")
 
 

@@ -16,7 +16,7 @@ def make_chain(prefix, mask):
         )
         for i in range(len(mask))
     ]
-    return Chain(links, active_joints_mask=mask)
+    return Chain(links, joints_mask=mask)
 
 
 @pytest.mark.parametrize(
