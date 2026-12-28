@@ -133,6 +133,102 @@ class TestJaxCache:
         assert cache1 is cache2
 
 
+def _poppy_configuration():
+    """A configuration of the poppy torso with its four active joints away from zero"""
+    return np.array([0.0, 0.0, 0.0, 0.0, 0.3, -0.2, 0.5, 0.1, 0.0])
+
+
+class TestJaxCacheFollowsEdits:
+    """The JAX cache copies the geometry, the bounds and the active mask of a chain. After an edit made after its
+    first use, it must be rebuilt, as the NumPy backend, which reads them on every call, already follows the edit"""
+
+    def test_fk_follows_a_geometry_edit_after_first_use(self, simple_chain):
+        q = _poppy_configuration()
+        simple_chain.forward_kinematics(q, backend="jax")
+        stale = simple_chain.jax_cache
+
+        simple_chain.joints[5].origin_translation = [0.05, -0.02, 0.11]
+
+        fk_numpy = simple_chain.forward_kinematics(q, backend="numpy")
+        fk_jax = simple_chain.forward_kinematics(q, backend="jax")
+        np.testing.assert_allclose(fk_numpy, fk_jax, rtol=1e-5, atol=1e-5)
+        assert simple_chain.jax_cache is not stale
+
+    def test_ik_respects_a_bounds_edit_after_first_use(self, simple_chain):
+        """The target comes from a configuration outside the new bounds. A cache that kept the old bounds would return
+        that configuration, while the NumPy inverse kinematics stays within the new ones"""
+        q = _poppy_configuration()
+        simple_chain.forward_kinematics(q, backend="jax")
+        stale = simple_chain.jax_cache
+        idx = 5
+        simple_chain.joints[idx].bounds = (-0.1, 0.1)
+        q_true = q.copy()
+        q_true[idx] = 0.8  # outside the new bounds
+        target = simple_chain.forward_kinematics(q_true)[:3, 3]
+
+        joints_numpy = simple_chain.inverse_kinematics(target, initial_position=q)
+        joints_jax = simple_chain.inverse_kinematics(target, initial_position=q, backend="jax")
+
+        assert -0.1 - 1e-6 <= joints_numpy[idx] <= 0.1 + 1e-6
+        assert -0.1 - 1e-6 <= joints_jax[idx] <= 0.1 + 1e-6
+        np.testing.assert_allclose(joints_jax, joints_numpy, atol=1e-4)
+        assert simple_chain.jax_cache is not stale
+
+        # The JAX result is the one a fresh chain, given the same edit, gives
+        fresh = _poppy_chain()
+        fresh.joints[idx].bounds = (-0.1, 0.1)
+        fresh_jax = fresh.inverse_kinematics(target, initial_position=q, backend="jax")
+        np.testing.assert_allclose(fresh_jax, joints_jax, atol=1e-6)
+
+    def test_cache_follows_an_active_mask_edit_after_first_use(self, simple_chain):
+        simple_chain.forward_kinematics(_poppy_configuration(), backend="jax")
+        stale = simple_chain.jax_cache
+
+        mask = simple_chain.active_joints_mask.copy()
+        mask[5] = False
+        simple_chain.active_joints_mask = mask
+
+        np.testing.assert_array_equal(np.asarray(simple_chain.jax_cache.active_indices), np.flatnonzero(mask))
+        assert simple_chain.jax_cache is not stale
+
+    def test_unchanged_chain_keeps_its_cache(self, simple_chain):
+        q = _poppy_configuration()
+        simple_chain.forward_kinematics(q, backend="jax")
+        cache = simple_chain.jax_cache
+
+        simple_chain.forward_kinematics(q, backend="jax")
+        simple_chain.inverse_kinematics(simple_chain.forward_kinematics(q)[:3, 3], initial_position=q, backend="jax")
+
+        assert simple_chain.jax_cache is cache
+
+    def test_nan_bounds_keep_the_cache(self, simple_chain):
+        """NaN differs from itself, which must not count as an edit"""
+        simple_chain.joints[5].bounds = np.array([np.nan, np.nan])
+        cache = simple_chain.jax_cache
+
+        assert simple_chain.jax_cache is cache
+
+    def test_edit_of_another_chain_keeps_the_cache(self, simple_chain):
+        q = _poppy_configuration()
+        simple_chain.forward_kinematics(q, backend="jax")
+        cache = simple_chain.jax_cache
+
+        other = _poppy_chain()
+        other.joints[5].origin_translation = [0.05, -0.02, 0.11]
+
+        assert simple_chain.jax_cache is cache
+
+
+def _poppy_chain():
+    return chain.Chain.from_urdf_file(
+        "../resources/poppy_torso/poppy_torso.URDF",
+        base="base",
+        tip="r_elbow_y",
+        tip_offset=[0, 0.18, 0],
+        active_joints_mask=[0, 0, 0, 0, True, True, True, True, 0],
+    )
+
+
 class TestAOTCompilation:
     """Tests for AOT (Ahead-of-Time) compilation using lower/compile"""
 

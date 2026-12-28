@@ -249,4 +249,5 @@ the inverse kinematics on their first call, separately for each mode: the orient
 ``joint_motion_weight``, a single start or a multi-start, and the scipy solver. Each new mode thus compiles
 again on its first use (about a second), then runs compiled. ``jax_precompile=False``, on
 the constructor or ``from_urdf_file``, defers the compilation of the forward kinematics to their first call
-too. See :mod:`ikpy.jax_backend`.
+too. Editing the geometry, the bounds or the active mask of a chain after its first use compiles it again on the
+next call with the JAX backend, as the NumPy backend follows the edit. See :mod:`ikpy.jax_backend`.
