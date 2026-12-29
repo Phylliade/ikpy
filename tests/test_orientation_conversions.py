@@ -77,3 +77,20 @@ def test_ik_from_quaternion_target(resources_path):
         orientation_mode="all",
         initial_position=joints)
     np.testing.assert_allclose(my_chain.forward_kinematics(ik), frame, atol=1e-3)
+
+
+@pytest.mark.parametrize("backend", ["numpy", "jax"])
+def test_axis_rotation_is_independent_of_axis_length(backend):
+    if backend == "jax":
+        pytest.importorskip("jax")
+        from ikpy.utils import jax_geometry as implementation
+    else:
+        implementation = geometry
+    # A half turn around the diagonal swaps x and y and reverses z.
+    matrix = implementation.axis_rotation_matrix([1, 1, 0], np.pi)
+    np.testing.assert_allclose(matrix, [[0, 1, 0], [1, 0, 0], [0, 0, -1]], atol=1e-12)
+
+
+def test_axis_rotation_rejects_zero_axis():
+    with pytest.raises(ValueError, match="axis"):
+        geometry.axis_rotation_matrix([0, 0, 0], np.pi / 2)
