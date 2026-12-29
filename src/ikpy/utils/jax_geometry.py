@@ -56,8 +56,9 @@ def rpy_matrix(roll, pitch, yaw):
 
 @jit
 def axis_rotation_matrix(axis, theta):
-    """Returns a rotation matrix around the given axis using Rodrigues' rotation formula"""
-    x, y, z = axis[0], axis[1], axis[2]
+    """Return a rotation matrix around a nonzero axis of any length."""
+    axis = jnp.asarray(axis)
+    x, y, z = axis / jnp.linalg.norm(axis)
     c = jnp.cos(theta)
     s = jnp.sin(theta)
 

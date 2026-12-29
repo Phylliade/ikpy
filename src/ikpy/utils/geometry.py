@@ -87,8 +87,12 @@ def _axis_rotation_matrix_formula(x, y, z, c, s):
 
 
 def axis_rotation_matrix(axis, theta):
-    """Returns a rotation matrix around the given axis"""
-    [x, y, z] = axis
+    """Return a rotation matrix around a nonzero axis of any length."""
+    axis = np.asarray(axis, dtype=float)
+    norm = np.linalg.norm(axis)
+    if norm == 0:
+        raise ValueError("The rotation axis must be nonzero")
+    x, y, z = axis / norm
     c = np.cos(theta)
     s = np.sin(theta)
     return np.array(_axis_rotation_matrix_formula(x, y, z, c, s))
