@@ -90,6 +90,36 @@ def test_symbolic_is_deprecated():
 
 # URDF
 
+@pytest.mark.parametrize(
+    "description, error",
+    [
+        pytest.param(
+            '<link name="base"/><link name="base"/><link name="tip"/>'
+            '<joint name="j" type="fixed"><parent link="base"/><child link="tip"/></joint>',
+            "Duplicate link name 'base'", id="duplicate-link",
+        ),
+        pytest.param(
+            '<link name="base"/><link name="other"/><link name="tip"/>'
+            '<joint name="j" type="fixed"><parent link="base"/><child link="other"/></joint>'
+            '<joint name="j" type="fixed"><parent link="base"/><child link="tip"/></joint>',
+            "Duplicate joint name 'j'", id="duplicate-joint",
+        ),
+        pytest.param(
+            '<link name="base"/><link name="other"/><link name="tip"/>'
+            '<joint name="j0" type="fixed"><parent link="base"/><child link="other"/></joint>'
+            '<joint name="j1" type="fixed"><parent link="base"/><child link="tip"/></joint>'
+            '<joint name="j2" type="fixed"><parent link="other"/><child link="tip"/></joint>',
+            "Link 'tip' has more than one parent joint", id="ambiguous-parent",
+        ),
+    ],
+)
+def test_urdf_rejects_ambiguous_tree(tmp_path, description, error):
+    urdf = tmp_path / "ambiguous.urdf"
+    urdf.write_text(f'<robot name="fixture">{description}</robot>')
+    with pytest.raises(ValueError, match=error):
+        chain.Chain.from_urdf_file(urdf, base="base", tip="tip")
+
+
 def test_urdf_base_and_tip_give_the_v1_chain(tmp_path):
     new = chain.Chain.from_urdf_file(BAXTER, base="base", tip="left_gripper")
     v1 = chain.Chain.from_json_file(write_v1_json(tmp_path, BAXTER, BAXTER_LEFT_ARM_ELEMENTS))
