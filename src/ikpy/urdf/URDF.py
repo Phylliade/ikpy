@@ -75,16 +75,25 @@ def _urdf_tree(root):
     children_of: dict
         node -> child nodes: the joints under a link, the child link of a joint
     """
-    links = {link.attrib["name"]: link for link in root.findall("link")}
+    links = {}
+    for link in root.findall("link"):
+        name = link.attrib["name"]
+        if name in links:
+            raise ValueError(f"Duplicate link name '{name}' in URDF")
+        links[name] = link
     joints = {}
     parent_of = {}
     children_of = {("link", name): [] for name in links}
     for joint in root.findall("joint"):
         name = joint.attrib["name"]
+        if name in joints:
+            raise ValueError(f"Duplicate joint name '{name}' in URDF")
         joints[name] = joint
         node = ("joint", name)
         parent = ("link", joint.find("parent").attrib["link"])
         child = ("link", joint.find("child").attrib["link"])
+        if child in parent_of:
+            raise ValueError(f"Link '{child[1]}' has more than one parent joint in URDF")
         parent_of[node] = parent
         parent_of[child] = node
         children_of.setdefault(parent, []).append(node)
