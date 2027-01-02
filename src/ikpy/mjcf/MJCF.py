@@ -164,6 +164,50 @@ def _parse_body_transform(body_elem, compiler_settings):
     return pos, rotation
 
 
+def _expand_frames(element, compiler_settings):
+    """
+    Move the bodies and joints held by ``<frame>`` elements to the body around them, like the MuJoCo compiler does.
+
+    A ``<frame>`` is only a coordinate transformation of its children: it disappears when the model is compiled.
+    Frames can be nested, and the ``childclass`` of a frame applies to its children.
+
+    Parameters
+    ----------
+    element: xml.etree.ElementTree.Element
+        The worldbody, modified in place
+    compiler_settings: dict
+        Compiler settings (angle unit, etc.)
+
+    Returns
+    -------
+    dict
+        Body or joint element -> (translation, rotation) of the frame that held it, in the body around it
+    """
+    frames = {}
+
+    def visit(parent):
+        expanded = []
+        for child in parent:
+            visit(child)
+            if child.tag != "frame":
+                expanded.append(child)
+                continue
+            frame_pos, frame_rotation = _parse_body_transform(child, compiler_settings)
+            childclass = child.get("childclass")
+            for held in child:
+                # The frames nested in this one are already expanded
+                held_pos, held_rotation = frames.get(held, (np.zeros(3), np.eye(3)))
+                frames[held] = (frame_pos + frame_rotation @ held_pos, frame_rotation @ held_rotation)
+                class_attribute = "childclass" if held.tag == "body" else "class"
+                if childclass is not None and held.get(class_attribute) is None:
+                    held.set(class_attribute, childclass)
+                expanded.append(held)
+        parent[:] = expanded
+
+    visit(element)
+    return frames
+
+
 def _normalized_joint_axis(joint_info):
     """Return the joint axis as a unit vector, like the MuJoCo compiler does.
 
@@ -279,7 +323,7 @@ def _ball_joint_axes(joint_info, origin_translation, origin_rotation, post_trans
     } for index, (suffix, axis) in enumerate(BALL_JOINT_AXES)]
 
 
-def _body_joints(defaults, body_elem, compiler_settings, chain_path):
+def _body_joints(defaults, frames, body_elem, compiler_settings, chain_path):
     """
     Append the joints of a body to the chain: one per MJCF joint, or a fixed joint when the body has no joint.
 
@@ -288,6 +332,8 @@ def _body_joints(defaults, body_elem, compiler_settings, chain_path):
     defaults: dict
         ``"joints"``: joint attributes of each default class (see ``_get_joint_defaults``),
         ``"bodies"``: class applied by default in each body (see ``_get_body_classes``)
+    frames: dict
+        Transformation of the bodies and joints that were held by a ``<frame>`` (see ``_expand_frames``)
     body_elem: xml.etree.ElementTree.Element
         Current body element
     compiler_settings: dict
@@ -303,6 +349,10 @@ def _body_joints(defaults, body_elem, compiler_settings, chain_path):
 
     # Parse body transform
     body_pos, body_rotation = _parse_body_transform(body_elem, compiler_settings)
+    if body_elem in frames:
+        frame_pos, frame_rotation = frames[body_elem]
+        body_pos = (frame_pos + frame_rotation @ body_pos).tolist()
+        body_rotation = frame_rotation @ body_rotation
 
     # Find joints in this body
     joints = body_elem.findall("joint")
@@ -327,6 +377,10 @@ def _body_joints(defaults, body_elem, compiler_settings, chain_path):
             default_settings = defaults["joints"][joint_class]
 
             joint_info = _parse_joint(joint_elem, compiler_settings, default_settings)
+            if joint_elem in frames:
+                frame_pos, frame_rotation = frames[joint_elem]
+                joint_info["pos"] = (frame_pos + frame_rotation @ joint_info["pos"]).tolist()
+                joint_info["axis"] = (frame_rotation @ joint_info["axis"]).tolist()
 
             # MuJoCo moves the body by T(pos) @ J @ T(-pos) for each joint, in order, where pos is the joint anchor
             # in the body frame: each joint is a Joint with the origin T(pos) (after the body transform for the first
@@ -465,6 +519,7 @@ def get_mjcf_parameters(mjcf_file, base=None, tip=None, tip_offset=None, symboli
     if worldbody is None:
         raise ValueError("No 'worldbody' element found in MJCF file")
 
+    frames = _expand_frames(worldbody, compiler_settings)
     defaults = {"joints": _get_joint_defaults(root), "bodies": _get_body_classes(worldbody)}
 
     if worldbody.find("body") is None:
@@ -473,7 +528,7 @@ def get_mjcf_parameters(mjcf_file, base=None, tip=None, tip_offset=None, symboli
     bodies, _, _ = _mjcf_tree(worldbody)
     chain_path = []
     for body_name in path:
-        _body_joints(defaults, bodies[body_name], compiler_settings, chain_path)
+        _body_joints(defaults, frames, bodies[body_name], compiler_settings, chain_path)
 
     # Convert chain_path to Joint objects
     parameters = []
