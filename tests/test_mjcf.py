@@ -933,3 +933,58 @@ class TestMJCFJointRef:
         my_chain = chain.Chain.from_mjcf_file(mjcf_file, base="base", tip="tip")
         np.testing.assert_allclose(my_chain.forward_kinematics([0, 0, np.pi / 2, 0])[:3, 3], [1, 0, 0.3], atol=1e-12)
         np.testing.assert_allclose(my_chain.forward_kinematics([0, 0, 0, 0])[:3, 3], [0, -1, 0.3], atol=1e-12)
+
+
+class TestMJCFFrames:
+    """A <frame> only moves its children: MuJoCo removes it when it compiles the model."""
+
+    MODEL = """<mujoco>
+      <compiler angle="degree"/>
+      <default>
+        <default class="tilted"><joint axis="0 1 0" range="-45 45"/></default>
+        <default class="sliding"><joint type="slide" axis="1 0 0" range="0 0.1"/></default>
+      </default>
+      <worldbody>
+        <body name="base" pos="0 0 0.5">
+          <frame pos="0.1 0.2 0" euler="0 0 90">
+            <joint name="shoulder" type="hinge" pos="0 0 0.3" axis="1 0 0"/>
+            <frame pos="0 0 1" euler="90 0 0" childclass="tilted">
+              <body name="arm" pos="0.4 0 0" euler="0 30 0">
+                <joint name="elbow"/>
+                <frame childclass="sliding"><joint name="slider"/></frame>
+                <body name="tool" pos="0 0 0.25"/>
+              </body>
+            </frame>
+          </frame>
+        </body>
+      </worldbody>
+    </mujoco>"""
+
+    def test_bodies_and_joints_in_frames(self, tmp_path):
+        """The pose of the tip is the product of the frames, bodies and joints written out by hand."""
+        mjcf_file = tmp_path / "frames.xml"
+        mjcf_file.write_text(self.MODEL)
+        arm_chain = chain.Chain.from_mjcf_file(str(mjcf_file), base="base", tip="tool")
+
+        moving = [joint for joint in arm_chain.joints if joint.joint_type != "fixed"]
+        assert [(joint.name, joint.joint_type) for joint in moving] == [
+            ("shoulder", "revolute"), ("elbow", "revolute"), ("slider", "prismatic")]
+        # The childclass of the closest frame gives the limits
+        np.testing.assert_allclose(moving[1].bounds, np.radians([-45, 45]))
+        np.testing.assert_allclose(moving[2].bounds, [0, 0.1])
+
+        shoulder, elbow, slider = 0.7, -0.4, 0.06
+        outer = _homogeneous(_rot("z", np.pi / 2), (0.1, 0.2, 0))
+        anchor = outer @ _homogeneous(translation=(0, 0, 0.3))
+        expected = (
+            _homogeneous(translation=(0, 0, 0.5))
+            # The shoulder turns about the x axis of the outer frame, at its anchor in that frame
+            @ anchor @ _homogeneous(_rot("x", shoulder)) @ np.linalg.inv(anchor)
+            @ outer @ _homogeneous(_rot("x", np.pi / 2), (0, 0, 1))
+            @ _homogeneous(_rot("y", np.radians(30)), (0.4, 0, 0))
+            @ _homogeneous(_rot("y", elbow)) @ _homogeneous(translation=(slider, 0, 0))
+            @ _homogeneous(translation=(0, 0, 0.25))
+        )
+        values = {"shoulder": shoulder, "elbow": elbow, "slider": slider}
+        joints = [values.get(joint.name, 0) for joint in arm_chain.joints]
+        np.testing.assert_allclose(arm_chain.forward_kinematics(joints), expected, atol=1e-12)
