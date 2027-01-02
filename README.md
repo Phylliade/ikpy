@@ -242,7 +242,7 @@ from ikpy.chain import Chain
 chain = Chain.from_mjcf_file("ur5e.xml", base="base", tip="wrist_3_link")
 ```
 
-The parser supports MuJoCo compiler settings, default classes (including `childclass` inheritance), and provides helpers to inspect models (`ikpy.mjcf.MJCF.get_body_names`, `ikpy.mjcf.MJCF.get_joint_names`).
+The parser supports MuJoCo compiler settings, default classes (including `childclass` inheritance) and `<frame>` elements, and provides helpers to inspect models (`ikpy.mjcf.MJCF.get_body_names`, `ikpy.mjcf.MJCF.get_joint_names`).
 
 Hinge and slide joints become revolute and prismatic joints. A `ball` joint becomes three revolute joints, `<joint>_x`, `<joint>_y` and `<joint>_z`, which rotate around the axes of the joint frame in that order, each bounded by the joint's `range`. `ikpy.mjcf.utils.ball_joint_angles_to_quat` and `ikpy.mjcf.utils.quat_to_ball_joint_angles` convert their angles to and from the quaternion of the joint in MuJoCo's `qpos`:
 
